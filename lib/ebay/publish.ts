@@ -1892,6 +1892,11 @@ export async function publishListing(
       listing.item_specifics = { ...(listing.item_specifics || {}), Department: "Boys" };
     }
   }
+  // Performance polos ("IslandZone Polo") are polos, not activewear tops.
+  if (catKey === "mens_activewear_top") {
+    const t = String(listing.title || "").toUpperCase();
+    if (/\bPOLO\b/.test(t) && !/\b(BASE[\s-]?LAYER|THERMAL|COMPRESSION)\b/.test(t)) catKey = "mens_polo";
+  }
   // Base layers / thermals and wool sweaters were landing in Dress Shirts
   // (mens_top) with its Neck Size field. Route by title keyword.
   if (POLO_MISCLASSIFY_TARGETS.has(catKey) || catKey === "mens_top" || catKey === "mens_casual_shirt") {
@@ -1950,6 +1955,7 @@ export async function publishListing(
     catKey !== "health_beauty" &&
     catKey !== "mens_shoes" &&
     catKey !== "womens_shoes" &&
+    catKey !== "mens_activewear_top" &&
     Boolean(CATEGORY_MAP[catKey]);
   const leaf = hasSpecificMapping
     ? null
