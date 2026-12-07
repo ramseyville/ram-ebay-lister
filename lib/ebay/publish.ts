@@ -6,6 +6,7 @@
 import { cleanNumericAspects } from "./aspect-number";
 import {
   EBAY_ACC_BASE,
+  EBAY_BUY_BASE,
   EBAY_INV_BASE,
   EBAY_MARKETPLACE_ID,
   EBAY_MEDIA_BASE,
@@ -1358,8 +1359,8 @@ export interface SizeAuditEntry {
 
 async function fetchAllInventoryItems(
   accessToken: string
-): Promise<{ sku: string; title: string; size: string | null }[]> {
-  const items: { sku: string; title: string; size: string | null }[] = [];
+): Promise<{ sku: string; title: string; size: string | null; quantity: number | null }[]> {
+  const items: { sku: string; title: string; size: string | null; quantity: number | null }[] = [];
   let offset = 0;
   const limit = 100;
   for (;;) {
@@ -1376,7 +1377,8 @@ async function fetchAllInventoryItems(
       const title = item.product?.title || "(no title)";
       const sizeArr = item.product?.aspects?.Size;
       const size = Array.isArray(sizeArr) && sizeArr.length ? String(sizeArr[0]) : null;
-      items.push({ sku, title, size });
+      const q = item.availability?.shipToLocationAvailability?.quantity;
+      items.push({ sku, title, size, quantity: typeof q === "number" ? q : null });
     }
     const total = Number(resp.json?.total || 0);
     offset += limit;
@@ -2755,3 +2757,61 @@ async function publishOfferWithRecovery(
 // Shared with the Listing Doctor (lib/ebay/doctor-apply.ts), which edits
 // app-created listings the same way the price/quantity updates above do.
 export { ebayRequest, updateOfferBody, CL as CONTENT_LANGUAGE };
+
+
+// ── Buyability audit ──────────────────────────────────────────────────────
+// For every live (PUBLISHED) offer, compares what the seller side holds
+// (inventory quantity) with what a BUYER sees (Browse API availability for the
+// listing). Flags listings that show out of stock / can't be bought.
+export interface BuyableAuditEntry {
+  sku: string;
+  title: string;
+  listingId?: string;
+  inventoryQuantity: number | null;
+  buyerStatus: string; // IN_STOCK | OUT_OF_STOCK | LIMITED_STOCK | UNKNOWN
+  buyerQuantity: number | null;
+  problem: boolean;
+  note?: string;
+}
+
+export async function auditBuyable(accessToken: string, appToken: string): Promise<BuyableAuditEntry[]> {
+  const items = await fetchAllInventoryItems(accessToken);
+  const all = await runWithConcurrency(items, 5, async (item): Promise<BuyableAuditEntry | null> => {
+    const offerLookup = await ebayRequest(
+      accessToken,
+      "GET",
+      `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(item.sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`
+    );
+    if (!offerLookup.ok) return null;
+    const offers: any[] = offerLookup.json?.offers || [];
+    const live = offers.find((o) => o.status === "PUBLISHED");
+    if (!live) return null;
+    const listingId = live.listing?.listingId ? String(live.listing.listingId) : undefined;
+    const base = { sku: item.sku, title: item.title, listingId, inventoryQuantity: item.quantity };
+    if (!listingId) return { ...base, buyerStatus: "UNKNOWN", buyerQuantity: null, problem: true, note: "Published offer has no listing id." };
+    try {
+      const r = await fetch(
+        `${EBAY_BUY_BASE}/item/get_item_by_legacy_id?legacy_item_id=${encodeURIComponent(listingId)}`,
+        { headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID } }
+      );
+      const j: any = await r.json().catch(() => null);
+      if (!r.ok) {
+        return { ...base, buyerStatus: "UNKNOWN", buyerQuantity: null, problem: false, note: `Browse lookup ${r.status}` };
+      }
+      const av = j?.estimatedAvailabilities?.[0];
+      const status = String(av?.estimatedAvailabilityStatus || "UNKNOWN");
+      const qty = typeof av?.estimatedAvailableQuantity === "number" ? av.estimatedAvailableQuantity : null;
+      const dupes = offers.filter((o) => o.status === "PUBLISHED").length > 1;
+      return {
+        ...base,
+        buyerStatus: status,
+        buyerQuantity: qty,
+        problem: status === "OUT_OF_STOCK" || dupes || (item.quantity !== null && item.quantity < 1),
+        ...(dupes ? { note: "More than one published offer for this SKU." } : {}),
+      };
+    } catch (e) {
+      return { ...base, buyerStatus: "UNKNOWN", buyerQuantity: null, problem: false, note: (e as Error).message };
+    }
+  });
+  return all.filter((x): x is BuyableAuditEntry => x !== null);
+}
