@@ -120,6 +120,9 @@ export default function Diag() {
       <button disabled={busy} onClick={scanAll} style={{ padding: "10px 16px", marginRight: 12 }}>
         Scan all live listings for “can’t be bought”
       </button>
+      <button disabled={busy} onClick={() => run("/api/ebay/sku-summary")} style={{ padding: "10px 16px", marginTop: 12, marginRight: 12 }}>
+        Show lowest / highest SKUs the app created
+      </button>
       <button disabled={busy} onClick={repairAll} style={{ padding: "10px 16px", marginTop: 12 }}>
         Repair the problem listings found by the last scan
       </button>

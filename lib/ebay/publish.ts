@@ -2936,3 +2936,23 @@ export async function listManageRows(
   rows.sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true }));
   return { rows, matched: hit.length, capped: hit.length > slice.length };
 }
+
+// SKU overview of app-created inventory: how many SKUs per leading prefix
+// (the part before the first "-"), numeric prefixes sorted low to high.
+export async function skuSummary(accessToken: string) {
+  const items = await fetchAllInventoryItems(accessToken);
+  const groups = new Map<string, number>();
+  for (const it of items) {
+    const prefix = it.sku.split("-")[0] || it.sku;
+    groups.set(prefix, (groups.get(prefix) || 0) + 1);
+  }
+  const all = [...groups.entries()].map(([prefix, count]) => ({ prefix, count }));
+  const numeric = all.filter((g) => /^\d+$/.test(g.prefix)).sort((a, b) => Number(a.prefix) - Number(b.prefix));
+  const other = all.filter((g) => !/^\d+$/.test(g.prefix)).sort((a, b) => b.count - a.count);
+  const lowest = items
+    .filter((it) => /^\d+/.test(it.sku))
+    .sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true }))
+    .slice(0, 15)
+    .map((it) => ({ sku: it.sku, title: it.title }));
+  return { totalInventoryItems: items.length, lowestSkus: lowest, numericPrefixes: numeric, otherPrefixes: other };
+}
