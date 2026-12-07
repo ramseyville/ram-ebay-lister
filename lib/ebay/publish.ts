@@ -2989,17 +2989,18 @@ export interface PriceCheckEntry extends PriceCandidate {
   ratio: number | null; // myPrice / compMedian
   lowUrl?: string;
   lowTitle?: string;
+  debug?: string;
 }
 
 const SIZE_TOKEN =
   /^(?:\(?\d{1,2}(?:\.\d)?(?:x\d{1,2})?\)?|[2-6]?x{0,4}[sml]t?|xx?l|xs|big|tall|regular|short|long|nwt|nwot|new|with|tags|size|sz|mens?|men's|womens?|women's|for|and|the|in|of|euc|vgc|rare|vtg|vintage)$/i;
 
-function compQuery(title: string): string {
+function compQuery(title: string, n = 5): string {
   const toks = title
-    .replace(/[(),/|]/g, " ")
+    .replace(/[(),/|&]/g, " ")
     .split(/\s+/)
-    .filter((t) => t && !SIZE_TOKEN.test(t) && !/^\d+(\.\d+)?$/.test(t));
-  return toks.slice(0, 6).join(" ");
+    .filter((t) => t && !SIZE_TOKEN.test(t) && !/^\$?\d+(\.\d+)?\$?$/.test(t));
+  return toks.slice(0, n).join(" ");
 }
 
 // Listing start date via the Trading API (the Inventory API doesn't expose it
@@ -3087,43 +3088,60 @@ export async function listPriceCandidates(
 }
 
 export async function comparePrices(appToken: string, picks: PriceCandidate[]): Promise<PriceCheckEntry[]> {
+  const search = async (q: string) => {
+    const url = new URL(`${EBAY_BUY_BASE}/item_summary/search`);
+    url.searchParams.set("q", q);
+    url.searchParams.set("limit", "100");
+    url.searchParams.set("filter", "buyingOptions:{FIXED_PRICE}");
+    const r = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID, Accept: "application/json" },
+    });
+    const j: any = await r.json().catch(() => null);
+    return { status: r.status, items: ((j?.itemSummaries || []) as any[]), err: r.ok ? "" : JSON.stringify(j?.errors?.[0]?.message || j).slice(0, 160) };
+  };
   return runWithConcurrency(picks, 6, async (c): Promise<PriceCheckEntry> => {
-    const query = compQuery(c.title);
+    let query = compQuery(c.title, 5);
     const base: PriceCheckEntry = { ...c, query, compCount: 0, compMedian: null, compLow: null, ratio: null };
-    if (!query) return base;
+    if (!query) return { ...base, debug: "no usable words in title" };
     try {
-      const url = new URL(`${EBAY_BUY_BASE}/item_summary/search`);
-      url.searchParams.set("q", query);
-      url.searchParams.set("limit", "50");
-      url.searchParams.set(
-        "filter",
-        `buyingOptions:{FIXED_PRICE},conditionIds:{${c.isNew ? "1000|1500|1750" : "3000"}}`
-      );
-      const r = await fetch(url.toString(), {
-        headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID },
-      });
-      const j: any = await r.json().catch(() => null);
-      if (!r.ok) return base;
-      const must = query.toLowerCase().split(/\s+/).slice(0, 2);
-      const comps = ((j?.itemSummaries || []) as any[])
-        .filter((x) => x?.seller?.username?.toLowerCase() !== "courthousesquaredeals")
-        .filter((x) => must.every((w) => String(x.title || "").toLowerCase().includes(w)))
-        .map((x) => ({ p: parseFloat(x.price?.value), url: String(x.itemWebUrl || ""), t: String(x.title || "") }))
-        .filter((x) => Number.isFinite(x.p))
-        .sort((a, b) => a.p - b.p);
-      if (!comps.length) return base;
+      const dbg: string[] = [];
+      let comps: { p: number; url: string; t: string }[] = [];
+      for (const n of [5, 3]) {
+        query = compQuery(c.title, n);
+        const res = await search(query);
+        dbg.push(`"${query}" → HTTP ${res.status}, ${res.items.length} returned${res.err ? ` (${res.err})` : ""}`);
+        const brand = query.toLowerCase().split(/\s+/)[0];
+        const rows = res.items
+          .filter((x) => String(x?.seller?.username || "").toLowerCase() !== "courthousesquaredeals")
+          .filter((x) => String(x.title || "").toLowerCase().includes(brand))
+          .map((x) => ({
+            p: parseFloat(x.price?.value),
+            url: String(x.itemWebUrl || ""),
+            t: String(x.title || ""),
+            isNew: /^(1000|1500|1750)$/.test(String(x.conditionId || "")),
+          }))
+          .filter((x) => Number.isFinite(x.p));
+        // Same condition type as mine when enough exist, else all conditions.
+        const same = rows.filter((x) => x.isNew === c.isNew);
+        comps = (same.length >= 3 ? same : rows).sort((a, b) => a.p - b.p);
+        dbg.push(`${comps.length} comps${same.length >= 3 ? " (same condition)" : " (any condition)"}`);
+        if (comps.length >= 3) break;
+      }
+      if (!comps.length) return { ...base, query, debug: dbg.join("; ") };
       const mid = comps[Math.floor(comps.length / 2)].p;
       return {
         ...base,
+        query,
         compCount: comps.length,
         compMedian: mid,
         compLow: comps[0].p,
         ratio: Math.round((c.myPrice / mid) * 100) / 100,
         lowUrl: comps[0].url,
         lowTitle: comps[0].t,
+        debug: dbg.join("; "),
       };
-    } catch {
-      return base;
+    } catch (e) {
+      return { ...base, debug: `error: ${(e as Error).message}` };
     }
   });
 }

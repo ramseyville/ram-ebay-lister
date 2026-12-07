@@ -6,7 +6,7 @@ const KEY = "listing-writer:access-code";
 type Cand = { sku: string; title: string; listingId?: string; myPrice: number; isNew: boolean; daysListed: number | null };
 type Row = Cand & {
   query: string; compCount: number; compMedian: number | null; compLow: number | null; ratio: number | null;
-  lowUrl?: string; lowTitle?: string;
+  lowUrl?: string; lowTitle?: string; debug?: string;
 };
 
 function hdrs(): Record<string, string> {
@@ -100,13 +100,13 @@ export default function PriceCheck() {
   };
   const table = (list: Row[]) => (
     <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13 }}>
-      <thead><tr style={{ textAlign: "left" }}><th>SKU</th><th>Title</th><th>Mine</th><th>Days</th><th>Median</th><th>Lowest</th><th>Comps</th><th>×</th></tr></thead>
+      <thead><tr style={{ textAlign: "left" }}><th>SKU</th><th>Title</th><th>Mine</th><th>Days</th><th>Median</th><th>Lowest</th><th>Comps</th><th>×</th><th>Search</th></tr></thead>
       <tbody>{list.map((r) => (
         <tr key={r.sku} style={{ borderTop: "1px solid #ddd" }}>
           <td>{r.sku}</td><td>{r.title}</td><td>${r.myPrice}</td><td>{r.daysListed ?? "–"}</td>
           <td>{r.compMedian !== null ? `$${r.compMedian}` : "–"}</td>
           <td>{r.compLow !== null ? (r.lowUrl ? <a href={r.lowUrl} target="_blank" rel="noreferrer">${r.compLow}</a> : `$${r.compLow}`) : "–"}</td>
-          <td>{r.compCount}</td><td>{r.ratio ?? "–"}</td>
+          <td>{r.compCount}</td><td>{r.ratio ?? "–"}</td><td style={{ fontSize: 11, color: "#666" }}>{r.debug}</td>
         </tr>))}</tbody>
     </table>
   );
