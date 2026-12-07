@@ -56,7 +56,6 @@ import {
   looksLikeSizeCode,
   sizeAspectValue,
   strictSizeMatch,
-  compatibleSizeType,
   isFragranceItem,
 } from "./size-logic";
 
