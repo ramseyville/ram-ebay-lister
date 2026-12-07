@@ -761,6 +761,9 @@ export default function Home() {
 
       <EbayConnect />
       <RenameSku />
+      <a className="btn btn-ghost" href="/manage" style={{ display: "inline-block", marginTop: 8 }}>
+        📦 Bulk edit prices &amp; quantities
+      </a>
 
       {step === "upload" && (
         <>

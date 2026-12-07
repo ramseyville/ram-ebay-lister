@@ -2886,3 +2886,53 @@ export async function findSkusByTitle(
     .slice(0, 25)
     .map((it) => ({ sku: it.sku, title: it.title }));
 }
+
+// ── Bulk manage ───────────────────────────────────────────────────────────
+export interface ManageRow {
+  sku: string;
+  title: string;
+  quantity: number | null;
+  price: number | null;
+  listingId?: string;
+  status?: string;
+}
+
+// Lists app-created inventory matching a SKU filter and/or title words, with
+// each one's live price (price lives on the offer, so only the filtered group
+// is looked up — never all thousands).
+export async function listManageRows(
+  accessToken: string,
+  opts: { skuStartsWith?: string; skuContains?: string; words?: string; max?: number }
+): Promise<{ rows: ManageRow[]; matched: number; capped: boolean }> {
+  const max = Math.min(opts.max ?? 300, 400);
+  const sw = (opts.skuStartsWith || "").trim().toLowerCase();
+  const sc = (opts.skuContains || "").trim().toLowerCase();
+  const words = (opts.words || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const items = await fetchAllInventoryItems(accessToken);
+  const hit = items.filter(
+    (it) =>
+      (!sw || it.sku.toLowerCase().startsWith(sw)) &&
+      (!sc || it.sku.toLowerCase().includes(sc)) &&
+      words.every((w) => it.title.toLowerCase().includes(w))
+  );
+  const slice = hit.slice(0, max);
+  const rows = await runWithConcurrency(slice, 12, async (it): Promise<ManageRow> => {
+    const r = await ebayRequest(
+      accessToken,
+      "GET",
+      `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(it.sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`
+    );
+    const offer = r.ok ? (r.json?.offers || [])[0] : null;
+    const p = parseFloat(offer?.pricingSummary?.price?.value);
+    return {
+      sku: it.sku,
+      title: it.title,
+      quantity: it.quantity,
+      price: Number.isFinite(p) ? p : null,
+      listingId: offer?.listing?.listingId ? String(offer.listing.listingId) : undefined,
+      status: offer?.status,
+    };
+  });
+  rows.sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true }));
+  return { rows, matched: hit.length, capped: hit.length > slice.length };
+}
