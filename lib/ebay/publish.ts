@@ -2794,9 +2794,26 @@ export async function auditBuyable(
   offset = 0,
   limit = 40
 ): Promise<{ total: number; entries: BuyableAuditEntry[] }> {
-  const everything = await fetchAllInventoryItems(accessToken);
-  const items = everything.slice(offset, offset + limit);
-  const all = await runWithConcurrency(items, 8, async (item): Promise<BuyableAuditEntry | null> => {
+  // Fetch only this page of inventory (not all of it): with thousands of
+  // items, re-reading everything on every page would be far too slow.
+  const pageResp = await ebayRequest(
+    accessToken,
+    "GET",
+    `${EBAY_INV_BASE}/inventory_item?limit=${limit}&offset=${offset}`
+  );
+  const total = Number(pageResp.json?.total || 0);
+  const items = ((pageResp.json?.inventoryItems || []) as any[])
+    .filter((it) => it.sku)
+    .map((it) => {
+      const q = it.availability?.shipToLocationAvailability?.quantity;
+      return {
+        sku: String(it.sku),
+        title: it.product?.title || "(no title)",
+        size: null as string | null,
+        quantity: typeof q === "number" ? q : null,
+      };
+    });
+  const all = await runWithConcurrency(items, 12, async (item): Promise<BuyableAuditEntry | null> => {
     const offerLookup = await ebayRequest(
       accessToken,
       "GET",
@@ -2833,5 +2850,5 @@ export async function auditBuyable(
       return { ...base, buyerStatus: "UNKNOWN", buyerQuantity: null, problem: false, note: (e as Error).message };
     }
   });
-  return { total: everything.length, entries: all.filter((x): x is BuyableAuditEntry => x !== null) };
+  return { total, entries: all.filter((x): x is BuyableAuditEntry => x !== null) };
 }

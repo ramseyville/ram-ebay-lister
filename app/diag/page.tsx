@@ -22,14 +22,15 @@ export default function Diag() {
     try {
       while (offset < total) {
         setOut(`Scanning… ${Math.min(offset, total)} of ${total || "?"} items checked, ${problems.length} problems so far`);
-        const res = await fetch(`/api/ebay/audit-buyable?offset=${offset}&limit=40`, { headers });
+        const res = await fetch(`/api/ebay/audit-buyable?offset=${offset}&limit=100`, { headers });
         const j = await res.json();
         if (!j.success) { setOut(JSON.stringify(j, null, 2)); setBusy(false); return; }
         total = j.total;
         live += j.liveInPage;
         unknown += j.unknown;
         problems.push(...j.problems);
-        offset += 40;
+        if (j.problems.length) setOut(`Scanning… ${offset + 100} of ${total} checked. Problems so far:\n` + JSON.stringify(problems, null, 2));
+        offset += 100;
       }
       setOut(JSON.stringify({ itemsInInventory: total, liveListings: live, problemCount: problems.length, unknownCount: unknown, problems }, null, 2));
     } catch (e) {
