@@ -33,6 +33,7 @@ export default function PriceCheck() {
     const headers = hdrs();
     const all: Cand[] = [];
     const minDays = parseInt(days, 10) || 0;
+    const tot: Record<string, number> = {};
     let offset = 0, total = 1;
     try {
       while (offset < total) {
@@ -41,18 +42,23 @@ export default function PriceCheck() {
         const j = await res.json();
         if (!j.success) { setStatus(JSON.stringify(j)); setBusy(false); return; }
         total = j.total;
+        for (const [k, v] of Object.entries(j.stats || {})) tot[k] = (tot[k] || 0) + (v as number);
         const sw = skuStarts.trim().toLowerCase();
         const kw = words.toLowerCase().split(/\s+/).filter(Boolean);
         for (const c of j.entries as Cand[]) {
           if (sw && !c.sku.toLowerCase().startsWith(sw)) continue;
           if (kw.length && !kw.every((w) => c.title.toLowerCase().includes(w))) continue;
-          if (minDays && (c.daysListed === null || c.daysListed < minDays)) continue;
+          if (minDays && c.daysListed !== null && c.daysListed < minDays) continue;
           all.push(c);
         }
         setCands([...all]);
         offset += 40;
       }
-      setStatus(`Found ${all.length} live listings. Tick the ones to check, then press "Check selected".`);
+      setStatus(
+        `Found ${all.length} live listings. Tick the ones to check, then press "Check selected". ` +
+        `[Scanned ${tot.scanned || 0}: not live ${tot.notLive || 0}, under min price ${tot.belowMin || 0}, over max ${tot.aboveMax || 0}, ` +
+        `price match ${tot.kept || 0}, start date unknown ${tot.noStartDate || 0}, eBay lookup errors ${tot.offerError || 0}]`
+      );
     } catch (e) { setStatus(String((e as Error).message || e)); }
     finally { setBusy(false); }
   }

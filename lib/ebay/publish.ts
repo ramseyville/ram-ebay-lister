@@ -3008,13 +3008,16 @@ export async function listPriceCandidates(
   limit = 40,
   minPrice = 160,
   maxPrice = Infinity
-): Promise<{ total: number; entries: PriceCandidate[] }> {
+): Promise<{ total: number; entries: PriceCandidate[]; stats: Record<string, number>; error?: string }> {
   const pageResp = await ebayRequest(
     accessToken,
     "GET",
     `${EBAY_INV_BASE}/inventory_item?limit=${limit}&offset=${offset}`
   );
+  if (!pageResp.ok) return { total: 0, entries: [], stats: {}, error: `Inventory read failed (${pageResp.status}): ${pageResp.text.slice(0, 200)}` };
   const total = Number(pageResp.json?.total || 0);
+  const stats: Record<string, number> = { scanned: 0, offerError: 0, notLive: 0, belowMin: 0, aboveMax: 0, noStartDate: 0, kept: 0 };
+  const bump = (k: string) => { stats[k] = (stats[k] || 0) + 1; };
   const items = ((pageResp.json?.inventoryItems || []) as any[]).filter((it) => it.sku);
   const out = await runWithConcurrency(items, 10, async (it): Promise<PriceCandidate | null> => {
     const offerLookup = await ebayRequest(
@@ -3022,11 +3025,13 @@ export async function listPriceCandidates(
       "GET",
       `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(String(it.sku))}&marketplace_id=${EBAY_MARKETPLACE_ID}`
     );
-    if (!offerLookup.ok) return null;
+    bump("scanned");
+    if (!offerLookup.ok) { bump("offerError"); return null; }
     const live = (offerLookup.json?.offers || []).find((o: any) => o.status === "PUBLISHED");
-    if (!live) return null;
+    if (!live) { bump("notLive"); return null; }
     const myPrice = parseFloat(live.pricingSummary?.price?.value);
-    if (!Number.isFinite(myPrice) || myPrice < minPrice || myPrice > maxPrice) return null;
+    if (!Number.isFinite(myPrice) || myPrice < minPrice) { bump("belowMin"); return null; }
+    if (myPrice > maxPrice) { bump("aboveMax"); return null; }
     const listingId = live.listing?.listingId ? String(live.listing.listingId) : undefined;
     let daysListed: number | null = null;
     if (listingId) {
@@ -3040,6 +3045,8 @@ export async function listPriceCandidates(
         if (Number.isFinite(created)) daysListed = Math.max(0, Math.floor((Date.now() - created) / 86400000));
       } catch { /* leave null */ }
     }
+    if (daysListed === null) bump("noStartDate");
+    bump("kept");
     return {
       sku: String(it.sku),
       title: it.product?.title || "",
@@ -3049,7 +3056,7 @@ export async function listPriceCandidates(
       daysListed,
     };
   });
-  return { total, entries: out.filter((x): x is PriceCandidate => x !== null) };
+  return { total, entries: out.filter((x): x is PriceCandidate => x !== null), stats };
 }
 
 export async function comparePrices(appToken: string, picks: PriceCandidate[]): Promise<PriceCheckEntry[]> {

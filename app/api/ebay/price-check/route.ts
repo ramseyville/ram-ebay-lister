@@ -30,8 +30,9 @@ export async function GET(req: NextRequest) {
     const min = Math.max(0, parseFloat(sp.get("min") || "160") || 0);
     const maxRaw = parseFloat(sp.get("max") || "");
     const max = Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : Infinity;
-    const { total, entries } = await listPriceCandidates(a.token!, await appToken(), offset, limit, min, max);
-    return NextResponse.json({ success: true, total, offset, limit, entries });
+    const { total, entries, stats, error } = await listPriceCandidates(a.token!, await appToken(), offset, limit, min, max);
+    if (error) return NextResponse.json({ success: false, error });
+    return NextResponse.json({ success: true, total, offset, limit, entries, stats });
   } catch (e) {
     return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });
   }
