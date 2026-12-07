@@ -1123,6 +1123,7 @@ export default function Home() {
         <RenameSku />
         <div className="more-tools-row">
           <a href="/diag" className="tool-btn">🩺 Diagnostics &amp; stock repair</a>
+          <a href="/kidscat" className="tool-btn">👦 Fix boys&apos; items in adult categories</a>
           <a href="/privacy" className="tool-btn">🔒 Privacy</a>
         </div>
       </section>

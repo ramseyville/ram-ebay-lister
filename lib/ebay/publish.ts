@@ -3170,3 +3170,143 @@ export async function fixListingSize(
   if (!pub.ok) return fail(`Saved, but republish failed (${pub.status}): ${pub.text.slice(0, 300)}`);
   return { sku, success: true };
 }
+
+
+// ── Kids items filed under a men's/women's category ───────────────────────
+export interface KidsMisfile {
+  sku: string;
+  title: string;
+  listingId?: string;
+  categoryId: string;
+  size: string | null;
+  kind: "Boys" | "Girls";
+  type: string | null; // what to search the kids category for
+}
+
+const KID_RE = /\b(BOY'?S|GIRL'?S|YOUTH|TODDLERS?|KIDS?|CHILDREN'?S)\b/i;
+const KID_TYPES: [RegExp, string][] = [
+  [/\bJEANS?\b|\bDENIM\b/i, "jeans"],
+  [/\bSHORTS?\b/i, "shorts"],
+  [/\bPANTS?\b|\bCHINOS?\b|\bTROUSERS?\b|\bJOGGERS?\b|\bSLACKS\b/i, "pants"],
+  [/\bPOLO\b/i, "polo shirt"],
+  [/\bBUTTON[- ]?(?:DOWN|UP)\b|\bDRESS SHIRT\b|\bOXFORD\b/i, "button down shirt"],
+  [/\bHOODIE\b|\bSWEATSHIRT\b/i, "hoodie sweatshirt"],
+  [/\bSWEATER\b|\bCARDIGAN\b|\bPULLOVER\b/i, "sweater"],
+  [/\bSUIT\b|\bBLAZER\b|\bSPORT COAT\b/i, "blazer suit jacket"],
+  [/\bJACKET\b|\bCOAT\b|\bVEST\b|\bPARKA\b/i, "jacket coat"],
+  [/\bT[- ]?SHIRT\b|\bTEE\b|\bGRAPHIC\b/i, "t-shirt"],
+  [/\bSHIRT\b/i, "shirt"],
+];
+
+// One page of inventory: live listings whose title says boys/girls/youth but
+// whose category's Department list has no Boys/Girls (i.e. an adult category).
+export async function findKidsMisfiled(
+  accessToken: string,
+  appToken: string,
+  offset = 0,
+  limit = 60
+): Promise<{ total: number; entries: KidsMisfile[] }> {
+  const pageResp = await ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/inventory_item?limit=${limit}&offset=${offset}`);
+  const total = Number(pageResp.json?.total || 0);
+  const items = ((pageResp.json?.inventoryItems || []) as any[]).filter((it) => it.sku);
+  const out = await runWithConcurrency(items, 8, async (it): Promise<KidsMisfile | null> => {
+    let title: string = it.product?.title || "";
+    const dept = String(it.product?.aspects?.Department?.[0] || "");
+    const noTitle = !title;
+    if (!noTitle && !KID_RE.test(title) && !/^(Boys|Girls)$/i.test(dept)) return null;
+    const offerResp = await ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(String(it.sku))}&marketplace_id=${EBAY_MARKETPLACE_ID}`);
+    const live = (offerResp.json?.offers || []).find((o: any) => o.status === "PUBLISHED");
+    if (!live) return null;
+    // Inventory record has no title (shows as "(no title)"): read the live
+    // listing's own title from eBay instead.
+    if (noTitle && live.listing?.listingId) {
+      try {
+        const r = await fetch(
+          `${EBAY_BUY_BASE}/item/get_item_by_legacy_id?legacy_item_id=${encodeURIComponent(String(live.listing.listingId))}`,
+          { headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID } }
+        );
+        const j: any = await r.json().catch(() => null);
+        title = String(j?.title || "");
+      } catch { /* leave empty */ }
+      if (!KID_RE.test(title) && !/^(Boys|Girls)$/i.test(dept)) return null;
+    }
+    const girls = /GIRL/i.test(title) || /^Girls$/i.test(dept);
+    const categoryId = String(live.categoryId || "");
+    let depts: string[] = [];
+    try { depts = (await categoryAspects(categoryId)).find((a) => a.name === "Department")?.values || []; } catch { return null; }
+    if (depts.some((d) => /^(boys|girls|unisex kids)/i.test(d.trim()))) return null; // already a kids category
+    const size = Array.isArray(it.product?.aspects?.Size) ? String(it.product.aspects.Size[0]) : null;
+    return {
+      sku: String(it.sku),
+      title,
+      listingId: live.listing?.listingId ? String(live.listing.listingId) : undefined,
+      categoryId,
+      size,
+      kind: girls ? "Girls" : "Boys",
+      type: KID_TYPES.find(([re]) => re.test(title))?.[1] || null,
+    };
+  });
+  return { total, entries: out.filter((x): x is KidsMisfile => x !== null) };
+}
+
+// Moves one live listing into the matching kids category. Order: validate the
+// new category first (nothing changes if it can't hold this item), update the
+// inventory item, move the offer, republish; roll the item back if the offer
+// move is refused.
+export async function moveToKidsCategory(
+  accessToken: string,
+  sku: string,
+  kind: "Boys" | "Girls",
+  type: string
+): Promise<{ sku: string; success: boolean; error?: string; newCategoryId?: string }> {
+  const fail = (error: string) => ({ sku, success: false, error });
+  const [itemResp, offerResp] = await Promise.all([
+    ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/inventory_item/${encodeURIComponent(sku)}`),
+    ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`),
+  ]);
+  if (!itemResp.ok) return fail(`Inventory item not found (${itemResp.status}).`);
+  const offer = (offerResp.json?.offers || []).find((o: any) => o.status === "PUBLISHED");
+  if (!offer) return fail("No live listing for this SKU.");
+  const item = itemResp.json || {};
+  const newCat = await suggestLeafCategory(`${kind}' ${type}`);
+  if (!newCat) return fail("eBay suggested no category.");
+  if (newCat === String(offer.categoryId)) return fail("Already in that category.");
+  let meta: AspectMeta[];
+  try { meta = await categoryAspects(newCat); } catch { return fail("Could not read the new category."); }
+  const deptAllowed = meta.find((a) => a.name === "Department")?.values || [];
+  const deptValue = deptAllowed.find((d) => d.toLowerCase().startsWith(kind.toLowerCase()));
+  if (!deptValue) return fail(`Category ${newCat} has no ${kind} department — not a kids category.`);
+
+  const known = new Set(meta.map((a) => a.name));
+  const aspects: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries((item.product?.aspects || {}) as Record<string, string[]>)) if (known.has(k)) aspects[k] = v;
+  aspects.Department = [deptValue];
+  delete aspects["Size Type"];
+  const listing = {
+    title: item.product?.title || "",
+    size: Array.isArray(item.product?.aspects?.Size) ? String(item.product.aspects.Size[0]) : "",
+    item_specifics: { Department: kind },
+  } as unknown as ListingResult;
+  reconcileAspects(aspects, meta, listing, "other");
+  const sizeAllowed = meta.find((a) => a.name === "Size")?.values || [];
+  const sz = aspects.Size?.[0];
+  if (sizeAllowed.length && (!sz || !sizeAllowed.some((v) => v.toLowerCase() === sz.toLowerCase()))) {
+    return fail(`Size "${listing.size}" has no match in the kids category's size list (${newCat}). Needs a manual look.`);
+  }
+
+  const putItem = (body: unknown) =>
+    ebayRequest(accessToken, "PUT", `${EBAY_INV_BASE}/inventory_item/${encodeURIComponent(sku)}`, { body, extraHeaders: CL });
+  const up = await putItem({ ...item, product: { ...(item.product || {}), aspects } });
+  if (![200, 201, 204].includes(up.status)) return fail(`eBay rejected the item update (${up.status}): ${up.text.slice(0, 300)}`);
+  const offUp = await ebayRequest(accessToken, "PUT", `${EBAY_INV_BASE}/offer/${offer.offerId}`, {
+    body: updateOfferBody({ ...offer, categoryId: newCat }),
+    extraHeaders: CL,
+  });
+  if (![200, 201, 204].includes(offUp.status)) {
+    await putItem(item); // roll back
+    return fail(`eBay refused the category change (${offUp.status}): ${offUp.text.slice(0, 300)}`);
+  }
+  const pub = await ebayRequest(accessToken, "POST", `${EBAY_INV_BASE}/offer/${offer.offerId}/publish`, { extraHeaders: CL });
+  if (!pub.ok) return fail(`Moved, but republish failed (${pub.status}): ${pub.text.slice(0, 300)}`);
+  return { sku, success: true, newCategoryId: newCat };
+}
