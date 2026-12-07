@@ -10,6 +10,7 @@ import {
   EBAY_INV_BASE,
   EBAY_MARKETPLACE_ID,
   EBAY_MEDIA_BASE,
+  EBAY_TRADING,
 } from "./config";
 import {
   suggestLeafCategory,
@@ -3001,6 +3002,37 @@ function compQuery(title: string): string {
   return toks.slice(0, 6).join(" ");
 }
 
+// Listing start date via the Trading API (the Inventory API doesn't expose it
+// and Browse often omits it). Returns { start, err }.
+async function listingStartTime(
+  accessToken: string,
+  listingId: string
+): Promise<{ start: number | null; err?: string }> {
+  try {
+    const r = await fetch(EBAY_TRADING, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/xml",
+        "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+        "X-EBAY-API-CALL-NAME": "GetItem",
+        "X-EBAY-API-SITEID": "0",
+        "X-EBAY-API-IAF-TOKEN": accessToken,
+      },
+      body: `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${listingId}</ItemID><OutputSelector>ListingDetails</OutputSelector></GetItemRequest>`,
+    });
+    const t = await r.text();
+    const m = /<StartTime>([^<]+)<\/StartTime>/.exec(t);
+    if (m) {
+      const ms = Date.parse(m[1]);
+      if (Number.isFinite(ms)) return { start: ms };
+    }
+    const err = /<ShortMessage>([^<]+)<\/ShortMessage>/.exec(t)?.[1] || `HTTP ${r.status}`;
+    return { start: null, err };
+  } catch (e) {
+    return { start: null, err: (e as Error).message };
+  }
+}
+
 export async function listPriceCandidates(
   accessToken: string,
   appToken: string,
@@ -3008,7 +3040,7 @@ export async function listPriceCandidates(
   limit = 40,
   minPrice = 160,
   maxPrice = Infinity
-): Promise<{ total: number; entries: PriceCandidate[]; stats: Record<string, number>; error?: string }> {
+): Promise<{ total: number; entries: PriceCandidate[]; stats: Record<string, number>; dateNote?: string; error?: string }> {
   const pageResp = await ebayRequest(
     accessToken,
     "GET",
@@ -3018,6 +3050,7 @@ export async function listPriceCandidates(
   const total = Number(pageResp.json?.total || 0);
   const stats: Record<string, number> = { scanned: 0, offerError: 0, notLive: 0, belowMin: 0, aboveMax: 0, noStartDate: 0, kept: 0 };
   const bump = (k: string) => { stats[k] = (stats[k] || 0) + 1; };
+  let dateNote = "";
   const items = ((pageResp.json?.inventoryItems || []) as any[]).filter((it) => it.sku);
   const out = await runWithConcurrency(items, 10, async (it): Promise<PriceCandidate | null> => {
     const offerLookup = await ebayRequest(
@@ -3035,15 +3068,9 @@ export async function listPriceCandidates(
     const listingId = live.listing?.listingId ? String(live.listing.listingId) : undefined;
     let daysListed: number | null = null;
     if (listingId) {
-      try {
-        const r = await fetch(
-          `${EBAY_BUY_BASE}/item/get_item_by_legacy_id?legacy_item_id=${encodeURIComponent(listingId)}`,
-          { headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID } }
-        );
-        const j: any = await r.json().catch(() => null);
-        const created = j?.itemCreationDate ? Date.parse(j.itemCreationDate) : NaN;
-        if (Number.isFinite(created)) daysListed = Math.max(0, Math.floor((Date.now() - created) / 86400000));
-      } catch { /* leave null */ }
+      const st = await listingStartTime(accessToken, listingId);
+      if (st.start !== null) daysListed = Math.max(0, Math.floor((Date.now() - st.start) / 86400000));
+      else if (st.err && !dateNote) dateNote = st.err;
     }
     if (daysListed === null) bump("noStartDate");
     bump("kept");
@@ -3056,7 +3083,7 @@ export async function listPriceCandidates(
       daysListed,
     };
   });
-  return { total, entries: out.filter((x): x is PriceCandidate => x !== null), stats };
+  return { total, entries: out.filter((x): x is PriceCandidate => x !== null), stats, dateNote };
 }
 
 export async function comparePrices(appToken: string, picks: PriceCandidate[]): Promise<PriceCheckEntry[]> {

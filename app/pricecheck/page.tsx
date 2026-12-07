@@ -34,6 +34,7 @@ export default function PriceCheck() {
     const all: Cand[] = [];
     const minDays = parseInt(days, 10) || 0;
     const tot: Record<string, number> = {};
+    let dateNote = "";
     let offset = 0, total = 1;
     try {
       while (offset < total) {
@@ -42,6 +43,7 @@ export default function PriceCheck() {
         const j = await res.json();
         if (!j.success) { setStatus(JSON.stringify(j)); setBusy(false); return; }
         total = j.total;
+        if (j.dateNote && !dateNote) dateNote = j.dateNote;
         for (const [k, v] of Object.entries(j.stats || {})) tot[k] = (tot[k] || 0) + (v as number);
         const sw = skuStarts.trim().toLowerCase();
         const kw = words.toLowerCase().split(/\s+/).filter(Boolean);
@@ -57,7 +59,7 @@ export default function PriceCheck() {
       setStatus(
         `Found ${all.length} live listings. Tick the ones to check, then press "Check selected". ` +
         `[Scanned ${tot.scanned || 0}: not live ${tot.notLive || 0}, under min price ${tot.belowMin || 0}, over max ${tot.aboveMax || 0}, ` +
-        `price match ${tot.kept || 0}, start date unknown ${tot.noStartDate || 0}, eBay lookup errors ${tot.offerError || 0}]`
+        `price match ${tot.kept || 0}, start date unknown ${tot.noStartDate || 0}, eBay lookup errors ${tot.offerError || 0}]` + (dateNote ? ` Start-date lookup problem: ${dateNote}` : "")
       );
     } catch (e) { setStatus(String((e as Error).message || e)); }
     finally { setBusy(false); }
