@@ -63,8 +63,9 @@ export function rateLimitRequest(req: NextRequest): NextResponse | null {
 /**
  * Returns an error response when the request isn't allowed, or null to proceed.
  */
-export function guardApiRequest(req: NextRequest): NextResponse | null {
-  const limited = rateLimitRequest(req);
+export function guardApiRequest(req: NextRequest, opts?: { skipRateLimit?: boolean }): NextResponse | null {
+  // Read-only diagnostic routes that are called in a loop (still protected by the access code) skip the burst limiter.
+  const limited = opts?.skipRateLimit ? null : rateLimitRequest(req);
   if (limited) return limited;
 
   const secret = process.env.APP_SECRET;

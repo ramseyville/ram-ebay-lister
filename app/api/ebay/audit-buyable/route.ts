@@ -10,7 +10,7 @@ import { appToken } from "@/lib/ebay/taxonomy";
 export const maxDuration = 280;
 
 export async function GET(req: NextRequest) {
-  const denied = guardApiRequest(req);
+  const denied = guardApiRequest(req, { skipRateLimit: true });
   if (denied) return denied;
   let token: string | null;
   try {
