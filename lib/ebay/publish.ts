@@ -54,6 +54,7 @@ import {
   dressShirtCandidates,
   looksLikeSizeCode,
   sizeAspectValue,
+  strictSizeMatch,
   isFragranceItem,
 } from "./size-logic";
 
@@ -824,7 +825,8 @@ function reconcileAspects(
         // one. matchAllowed's prefix rule would otherwise turn the first
         // candidate "3XLB" into plain "3XL" before "Big 3X" was ever tried.
         const sizeCands = sizeCandidates(fallbackInput, catKey);
-        for (const c of sizeCands) {
+        sizeCandidateMatch = strictSizeMatch(fallbackInput, a.values, catKey);
+        if (!sizeCandidateMatch) for (const c of sizeCands) {
           const exact = a.values.find((v) => v.trim().toLowerCase() === c.trim().toLowerCase());
           if (exact) { sizeCandidateMatch = exact; break; }
         }
@@ -878,6 +880,11 @@ function reconcileAspects(
       } else if (!mustFill && current) {
         delete aspects[a.name];
       }
+    } else if (a.name === "Size" && current && a.values.length) {
+      // Free-text Size with eBay's own list: write it eBay's way (XXL → 2XL,
+      // 40R → 40) when it is clearly the same size; otherwise leave as is.
+      const m = strictSizeMatch(current, a.values, catKey);
+      if (m) aspects[a.name] = [m];
     } else if (current && a.values.length) {
       // Free-text field with eBay's own suggested values: use eBay's exact
       // spelling when the listing's value is one of them (case/plural only —
@@ -1486,13 +1493,14 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
       };
     }
     if (!item.size) {
+      // Only a problem where eBay requires a size (ties etc. don't).
       return {
         sku: item.sku,
         title: item.title,
         listingId,
         categoryId,
         currentSize: null,
-        status: "no_size_value",
+        status: sizeAspect.required ? "no_size_value" : "not_size_enforced",
       };
     }
     const exact = sizeAspect.values.some((v) => v.toLowerCase() === item.size!.toLowerCase());
@@ -1510,7 +1518,7 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
     // this is the at-risk case. Include a fuzzy-matched suggestion (same
     // logic used at publish time) as a hint, but the current live value is
     // NOT confirmed safe regardless of whether a suggestion was found.
-    const suggested = matchAllowed(item.size, sizeAspect.values);
+    const suggested = strictSizeMatch(item.size, sizeAspect.values, "");
     return {
       sku: item.sku,
       title: item.title,
@@ -3084,4 +3092,44 @@ export async function comparePrices(appToken: string, picks: PriceCandidate[]): 
       return base;
     }
   });
+}
+
+
+// ── Apply size fixes to live listings ─────────────────────────────────────
+// Sets Size on the inventory item to a value that is in eBay's real list for
+// the listing's category (re-checked here, not trusted from the client), then
+// republishes the offer so the live listing shows it.
+export async function fixListingSize(
+  accessToken: string,
+  sku: string,
+  size: string
+): Promise<{ sku: string; success: boolean; error?: string }> {
+  const fail = (error: string) => ({ sku, success: false, error });
+  if (!sku || !size) return fail("Missing SKU or size.");
+  const [itemResp, offerResp] = await Promise.all([
+    ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/inventory_item/${encodeURIComponent(sku)}`),
+    ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`),
+  ]);
+  if (!itemResp.ok) return fail(`Inventory item not found (${itemResp.status}).`);
+  const offer = (offerResp.json?.offers || []).find((o: any) => o.status === "PUBLISHED");
+  if (!offer) return fail("No live listing for this SKU.");
+  let meta: AspectMeta[];
+  try { meta = await categoryAspects(String(offer.categoryId || "")); }
+  catch { return fail("Could not read eBay's size list for this category."); }
+  const allowed = meta.find((a) => a.name === "Size")?.values || [];
+  const exact = allowed.find((v) => v.trim().toLowerCase() === size.trim().toLowerCase());
+  if (!exact) return fail(`"${size}" is not in eBay's size list for this category.`);
+  const item = itemResp.json || {};
+  const updated = {
+    ...item,
+    product: { ...(item.product || {}), aspects: { ...(item.product?.aspects || {}), Size: [exact] } },
+  };
+  const put = await ebayRequest(accessToken, "PUT", `${EBAY_INV_BASE}/inventory_item/${encodeURIComponent(sku)}`, {
+    body: updated,
+    extraHeaders: CL,
+  });
+  if (![200, 201, 204].includes(put.status)) return fail(`eBay rejected the update (${put.status}): ${put.text.slice(0, 300)}`);
+  const pub = await ebayRequest(accessToken, "POST", `${EBAY_INV_BASE}/offer/${offer.offerId}/publish`, { extraHeaders: CL });
+  if (!pub.ok) return fail(`Saved, but republish failed (${pub.status}): ${pub.text.slice(0, 300)}`);
+  return { sku, success: true };
 }

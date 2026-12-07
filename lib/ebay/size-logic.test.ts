@@ -10,6 +10,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  strictSizeMatch,
   cleanSizeBase,
   sizeParts,
   isExtendedSize,
@@ -320,5 +321,32 @@ describe("1X sizes", () => {
     expect(sizeTypeCandidates("1XLT", "mens_hoodie")[0]).toBe("Tall");
     expect(sizeCandidates("1XL", "mens_top")[0]).toBe("XL");
     expect(sizeCandidates("2XLT", "mens_top")).toEqual(["2XLT"]);
+  });
+});
+
+describe("strictSizeMatch", () => {
+  const men = ["S", "M", "L", "XL", "2XL", "3XL", "4XL", "40", "42", "44", "50", "PS", "One Size"];
+  it("maps XXL family to eBay's spelling", () => {
+    expect(strictSizeMatch("XXL", men)).toBe("2XL");
+    expect(strictSizeMatch("XX-Large", men)).toBe("2XL");
+    expect(strictSizeMatch("3X", men)).toBe("3XL");
+    expect(strictSizeMatch("3XB", men, "mens_top")).toBe("3XL");
+  });
+  it("drops jacket/shorts suffixes and takes dual-size first half", () => {
+    expect(strictSizeMatch("40R", men)).toBe("40");
+    expect(strictSizeMatch("40 Long", men)).toBe("40");
+    expect(strictSizeMatch("50B", men)).toBe("50");
+    expect(strictSizeMatch("PS/PP", men)).toBe("PS");
+  });
+  it("never guesses by prefix or nearness", () => {
+    expect(strictSizeMatch("8", ["8XL", "10"])).toBeNull();
+    expect(strictSizeMatch("46", ["4", "48"])).toBeNull();
+    expect(strictSizeMatch("20", ["2XL", "3XL"])).toBeNull();
+    expect(strictSizeMatch("4XLT/4TGL", men)).toBeNull();
+  });
+  it("keeps women's plus 1X when eBay lists it", () => {
+    expect(strictSizeMatch("1XL", ["XL", "1X", "2X"])).toBe("1X");
+    expect(strictSizeMatch("1XL", ["S", "M", "XL"])).toBe("XL");
+    expect(strictSizeMatch("1X", ["1X", "2X"])).toBe("1X");
   });
 });

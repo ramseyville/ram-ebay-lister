@@ -336,3 +336,48 @@ export function isFragranceItem(listing: ListingResult): boolean {
   );
 }
 
+
+// ── Strict matching against a category's real Size list ─────────────────────
+// Only returns a value when it is genuinely the same size written eBay's way:
+// exact (case-insensitive), the nXL spelling family (XXL = 2XL = 2X-Large),
+// a jacket/shorts suffix dropped (40R → 40, 50B → 50), or a dual size's first
+// half (PS/PP → PS). Never guesses by prefix or numeric nearness — that is how
+// a women's size 8 became "8XL" and a 46 became "4".
+function xlFamily(v: string): string | null {
+  const s = v.toUpperCase().replace(/[\s_-]/g, "").replace(/EXTRA/g, "X").replace(/LARGE$/, "L");
+  let m = /^(X{2,6})L$/.exec(s);
+  if (m) return `${m[1].length}XL`;
+  m = /^(\d)X(?:L)?$/.exec(s);
+  if (m) return `${m[1]}XL`;
+  m = /^(\d)XLARGE$/.exec(s) || /^(\d)XL$/.exec(s);
+  if (m) return `${m[1]}XL`;
+  return null;
+}
+
+export function strictSizeMatch(rawSize: string, allowed: string[], catKey = ""): string | null {
+  const raw = (rawSize || "").trim();
+  if (!raw || !allowed.length) return null;
+  const find = (c: string) => {
+    const lc = c.trim().toLowerCase();
+    return lc ? allowed.find((v) => v.trim().toLowerCase() === lc) || null : null;
+  };
+  const cands: string[] = [raw];
+  if (/^\dXL?$/i.test(raw)) cands.push(raw.toUpperCase().replace(/L$/, ""), raw.toUpperCase().replace(/L?$/, "L"));
+  for (const c of sizeCandidates(raw, catKey)) cands.push(c);
+  // Dual sizes: "PS/PP", "4XLT/4TGL" → each half.
+  if (raw.includes("/")) for (const part of raw.split("/")) cands.push(part.trim());
+  // Jacket / shorts suffixes: 40R, 54L, 40 Long, 50B → bare number.
+  const num = /^(\d{2,3})\s*(?:R|L|S|B|Reg|Regular|Long|Short|Big)?$/i.exec(raw);
+  if (num) cands.push(num[1]);
+  for (const c of cands) {
+    const hit = find(c);
+    if (hit) return hit;
+  }
+  // nXL spelling family against the allowed list.
+  const fam = xlFamily(cands.find((c) => xlFamily(c)) || "");
+  if (fam) {
+    const hit = allowed.find((v) => xlFamily(v) === fam);
+    if (hit) return hit;
+  }
+  return null;
+}

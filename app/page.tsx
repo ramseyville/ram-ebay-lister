@@ -85,6 +85,8 @@ export default function Home() {
     { sku: string; title: string; listingId?: string; currentSize: string | null; suggestedValue?: string | null; status: string }[]
   >([]);
   const [sizeAuditScanned, setSizeAuditScanned] = useState(0);
+  const [sizeFixMsg, setSizeFixMsg] = useState("");
+  const [sizeFixing, setSizeFixing] = useState(false);
   const [sizeAuditError, setSizeAuditError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -660,6 +662,33 @@ export default function Home() {
     [photoMap]
   );
 
+  const fixAuditedSizes = useCallback(async () => {
+    const todo = sizeAuditResults.filter((r) => r.suggestedValue);
+    if (!todo.length) return;
+    if (!window.confirm(`Update Size on ${todo.length} live listing${todo.length !== 1 ? "s" : ""} to eBay's standard value? Each listing is republished.`)) return;
+    setSizeFixing(true);
+    let ok = 0;
+    const failed: string[] = [];
+    const done = new Set<string>();
+    try {
+      for (let i = 0; i < todo.length; i += 6) {
+        setSizeFixMsg(`Fixing… ${i} of ${todo.length}`);
+        const chunk = todo.slice(i, i + 6);
+        const res = await apiPost("/api/ebay/fix-sizes", { fixes: chunk.map((r) => ({ sku: r.sku, size: r.suggestedValue })) });
+        const data = await res.json();
+        if (!data.success) { failed.push(data.error || "request failed"); break; }
+        for (const r of data.results as { sku: string; success: boolean; error?: string }[]) {
+          if (r.success) { ok++; done.add(r.sku); } else failed.push(`${r.sku}: ${r.error}`);
+        }
+      }
+    } catch (e) {
+      failed.push((e as Error).message);
+    }
+    setSizeAuditResults((prev) => prev.filter((r) => !done.has(r.sku)));
+    setSizeFixMsg(`Fixed ${ok} of ${todo.length}.${failed.length ? ` Problems: ${failed.slice(0, 5).join(" | ")}` : ""}`);
+    setSizeFixing(false);
+  }, [sizeAuditResults]);
+
   const runSizeAudit = useCallback(async () => {
     setSizeAuditStatus("running");
     setSizeAuditError("");
@@ -1048,8 +1077,16 @@ export default function Home() {
                   <p className="post-result err">
                     ⚠️ {sizeAuditResults.length} of {sizeAuditScanned} listings need attention:
                   </p>
+                  {sizeAuditResults.some((r) => r.suggestedValue) && (
+                    <p>
+                      <button type="button" className="btn btn-primary" disabled={sizeFixing} onClick={fixAuditedSizes}>
+                        {sizeFixing ? "Fixing…" : `Fix ${sizeAuditResults.filter((r) => r.suggestedValue).length} sizes to eBay's standard value`}
+                      </button>
+                    </p>
+                  )}
+                  {sizeFixMsg && <p className="post-result ok">{sizeFixMsg}</p>}
                   <ul style={{ fontSize: "0.85rem", paddingLeft: "1.2rem" }}>
-                    {sizeAuditResults.map((r) => (
+                    {[...sizeAuditResults].sort((a, b) => Number(!!b.suggestedValue) - Number(!!a.suggestedValue)).map((r) => (
                       <li key={r.sku} style={{ marginBottom: "0.35rem" }}>
                         <strong>{r.sku}</strong> — {r.title}
                         <br />
