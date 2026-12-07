@@ -6,6 +6,31 @@ import { useState } from "react";
 // access code (browser address-bar visits can't send it). Open /diag.
 const KEY = "listing-writer:access-code";
 
+const KNOWN: { sku: string; listingId: string }[] = [
+  { sku: "345-25", listingId: "900097669990" },
+  { sku: "355-6", listingId: "900127949587" },
+  { sku: "354-9", listingId: "900122542556" },
+  { sku: "353-16", listingId: "307300031005" },
+  { sku: "351-3", listingId: "307294741693" },
+  { sku: "343-1", listingId: "307283301107" },
+  { sku: "329-2", listingId: "307251085113" },
+  { sku: "340-10", listingId: "900074434656" },
+  { sku: "242-10-A", listingId: "307273124674" },
+  { sku: "326-12", listingId: "900036258450" },
+  { sku: "326-15", listingId: "307246582562" },
+  { sku: "CLOSETB-2", listingId: "900036279684" },
+  { sku: "CLOSET-44", listingId: "298637786956" },
+  { sku: "CLOSET-22", listingId: "307151821219" },
+  { sku: "302-12", listingId: "298684490204" },
+  { sku: "U-4", listingId: "307179512721" },
+  { sku: "297-16", listingId: "307168189746" },
+  { sku: "296-21", listingId: "307166143654" },
+  { sku: "TIE-64", listingId: "307153863078" },
+  { sku: "CLOSET-23", listingId: "307151831925" },
+  { sku: "275-23", listingId: "307130349655" },
+  { sku: "268-5", listingId: "307121650347" },
+];
+
 export default function Diag() {
   const [out, setOut] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,7 +73,8 @@ export default function Diag() {
     if (!list.length) {
       try { list = JSON.parse(window.localStorage.getItem("diag:problems") || "[]"); } catch { /* none */ }
     }
-    if (!list.length) { setOut("Run the scan first — nothing to repair."); return; }
+    // Nothing from a scan on this device: use the 22 found by the earlier full scan.
+    if (!list.length) list = KNOWN;
     const n = parseInt(window.prompt(`Found ${list.length} problem listings. How many to repair now? (Try 1 first, then the rest.)`, "1") || "0", 10);
     if (!n || n < 1) return;
     list = list.slice(0, n);
