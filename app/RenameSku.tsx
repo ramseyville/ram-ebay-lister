@@ -74,7 +74,7 @@ export function RenameSku() {
     <div className="rename-sku">
       <button
         type="button"
-        className="btn btn-ghost"
+        className="tool-btn"
         onClick={() => setOpen((v) => !v)}
       >
         🔀 Rename a SKU already on eBay

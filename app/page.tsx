@@ -760,10 +760,21 @@ export default function Home() {
       </header>
 
       <EbayConnect />
-      <RenameSku />
-      <a className="btn btn-ghost" href="/manage" style={{ display: "inline-block", marginTop: 8 }}>
-        📦 Bulk edit prices &amp; quantities
-      </a>
+
+      {step === "upload" && (
+        <nav className="ops" aria-label="Main actions">
+          <a href="#upload-heading" className="op-tile op-primary">
+            <span className="op-icon" aria-hidden="true">📸</span>
+            <strong>Write new listings</strong>
+            <span>Add photos · auto-sort · write every listing</span>
+          </a>
+          <a href="/manage" className="op-tile">
+            <span className="op-icon" aria-hidden="true">📦</span>
+            <strong>Bulk edit prices &amp; quantities</strong>
+            <span>Change a whole SKU group at once</span>
+          </a>
+        </nav>
+      )}
 
       {step === "upload" && (
         <>
@@ -1064,9 +1075,15 @@ export default function Home() {
           )}
         </div>
       )}
+
+      <section className="more-tools" aria-label="More tools">
+        <h2>More tools</h2>
+        <RenameSku />
+        <div className="more-tools-row">
+          <a href="/diag" className="tool-btn">🩺 Diagnostics &amp; stock repair</a>
+          <a href="/privacy" className="tool-btn">🔒 Privacy</a>
+        </div>
+      </section>
     </main>
   );
 }
-
-
-
