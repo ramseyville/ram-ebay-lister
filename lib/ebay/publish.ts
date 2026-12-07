@@ -56,6 +56,7 @@ import {
   looksLikeSizeCode,
   sizeAspectValue,
   strictSizeMatch,
+  compatibleSizeType,
   isFragranceItem,
 } from "./size-logic";
 
@@ -3154,10 +3155,13 @@ export async function fixListingSize(
   const exact = allowed.find((v) => v.trim().toLowerCase() === size.trim().toLowerCase());
   if (!exact) return fail(`"${size}" is not in eBay's size list for this category.`);
   const item = itemResp.json || {};
-  const updated = {
-    ...item,
-    product: { ...(item.product || {}), aspects: { ...(item.product?.aspects || {}), Size: [exact] } },
-  };
+  const aspects: Record<string, string[]> = { ...(item.product?.aspects || {}), Size: [exact] };
+  // eBay ties some Size values to a Size Type (1X → Plus, 3XL → Big & Tall,
+  // PS → Petite); a mismatch is the 25129 "no longer support custom values".
+  const curType = String(aspects["Size Type"]?.[0] || "");
+  const needType = compatibleSizeType(meta, exact, curType, ["Big & Tall", "Plus", "Regular"]);
+  if (needType) aspects["Size Type"] = [needType];
+  const updated = { ...item, product: { ...(item.product || {}), aspects } };
   const put = await ebayRequest(accessToken, "PUT", `${EBAY_INV_BASE}/inventory_item/${encodeURIComponent(sku)}`, {
     body: updated,
     extraHeaders: CL,
