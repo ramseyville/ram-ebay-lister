@@ -20,14 +20,17 @@ export async function GET(req: NextRequest) {
   }
   if (!token) return NextResponse.json({ success: false, error: "eBay isn't connected." }, { status: 401 });
   try {
-    const results = await auditBuyable(token, await appToken());
-    const problems = results.filter((r) => r.problem);
+    const offset = Math.max(0, parseInt(req.nextUrl.searchParams.get("offset") || "0", 10) || 0);
+    const limit = Math.min(100, Math.max(1, parseInt(req.nextUrl.searchParams.get("limit") || "40", 10) || 40));
+    const { total, entries } = await auditBuyable(token, await appToken(), offset, limit);
     return NextResponse.json({
       success: true,
-      liveListings: results.length,
-      problemCount: problems.length,
-      problems,
-      unknown: results.filter((r) => r.buyerStatus === "UNKNOWN" && !r.problem).length,
+      total,
+      offset,
+      limit,
+      liveInPage: entries.length,
+      problems: entries.filter((r) => r.problem),
+      unknown: entries.filter((r) => r.buyerStatus === "UNKNOWN" && !r.problem).length,
     });
   } catch (e) {
     return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });

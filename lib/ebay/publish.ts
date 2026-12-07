@@ -2788,9 +2788,15 @@ export interface BuyableAuditEntry {
   note?: string;
 }
 
-export async function auditBuyable(accessToken: string, appToken: string): Promise<BuyableAuditEntry[]> {
-  const items = await fetchAllInventoryItems(accessToken);
-  const all = await runWithConcurrency(items, 5, async (item): Promise<BuyableAuditEntry | null> => {
+export async function auditBuyable(
+  accessToken: string,
+  appToken: string,
+  offset = 0,
+  limit = 40
+): Promise<{ total: number; entries: BuyableAuditEntry[] }> {
+  const everything = await fetchAllInventoryItems(accessToken);
+  const items = everything.slice(offset, offset + limit);
+  const all = await runWithConcurrency(items, 8, async (item): Promise<BuyableAuditEntry | null> => {
     const offerLookup = await ebayRequest(
       accessToken,
       "GET",
@@ -2827,5 +2833,5 @@ export async function auditBuyable(accessToken: string, appToken: string): Promi
       return { ...base, buyerStatus: "UNKNOWN", buyerQuantity: null, problem: false, note: (e as Error).message };
     }
   });
-  return all.filter((x): x is BuyableAuditEntry => x !== null);
+  return { total: everything.length, entries: all.filter((x): x is BuyableAuditEntry => x !== null) };
 }

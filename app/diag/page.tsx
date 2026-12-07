@@ -11,6 +11,34 @@ export default function Diag() {
   const [busy, setBusy] = useState(false);
   const [sku, setSku] = useState("");
 
+  async function scanAll() {
+    setBusy(true);
+    let code = "";
+    try { code = window.localStorage.getItem(KEY) || ""; } catch { /* none */ }
+    if (!code) code = window.prompt("Access code for this app:") || "";
+    const headers: Record<string, string> = code ? { "x-app-secret": code } : {};
+    const problems: unknown[] = [];
+    let live = 0, unknown = 0, offset = 0, total = 1;
+    try {
+      while (offset < total) {
+        setOut(`Scanning… ${Math.min(offset, total)} of ${total || "?"} items checked, ${problems.length} problems so far`);
+        const res = await fetch(`/api/ebay/audit-buyable?offset=${offset}&limit=40`, { headers });
+        const j = await res.json();
+        if (!j.success) { setOut(JSON.stringify(j, null, 2)); setBusy(false); return; }
+        total = j.total;
+        live += j.liveInPage;
+        unknown += j.unknown;
+        problems.push(...j.problems);
+        offset += 40;
+      }
+      setOut(JSON.stringify({ itemsInInventory: total, liveListings: live, problemCount: problems.length, unknownCount: unknown, problems }, null, 2));
+    } catch (e) {
+      setOut(String((e as Error).message || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function run(path: string) {
     setBusy(true);
     setOut("Working… (the buyability scan can take a minute or two)");
@@ -32,7 +60,7 @@ export default function Diag() {
     <main style={{ maxWidth: 800, margin: "0 auto", padding: 20, fontFamily: "system-ui" }}>
       <h1>Diagnostics</h1>
       <p>Read-only checks against your eBay account (must be connected on this device).</p>
-      <button disabled={busy} onClick={() => run("/api/ebay/audit-buyable")} style={{ padding: "10px 16px", marginRight: 12 }}>
+      <button disabled={busy} onClick={scanAll} style={{ padding: "10px 16px", marginRight: 12 }}>
         Scan all live listings for “can’t be bought”
       </button>
       <div style={{ marginTop: 16 }}>
