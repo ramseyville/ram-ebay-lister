@@ -1,27 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
 import { EBAY_COOKIE, accessTokenFromCookie } from "@/lib/ebay/session";
 import { guardApiRequest } from "@/lib/api-guard";
-import { priceCheck } from "@/lib/ebay/publish";
+import { listPriceCandidates, comparePrices, type PriceCandidate } from "@/lib/ebay/publish";
 import { appToken } from "@/lib/ebay/taxonomy";
 
-// Read-only. One page of inventory per call; live listings at/over minPrice
-// are compared with other sellers' active fixed-price listings.
+// Read-only. GET = one page of inventory, live listings in the price range
+// (with days listed). POST = compare the picked listings with other sellers.
 export const maxDuration = 280;
 
-export async function GET(req: NextRequest) {
+async function auth(req: NextRequest) {
   const denied = guardApiRequest(req, { skipRateLimit: true });
-  if (denied) return denied;
-  let token: string | null;
-  try { token = await accessTokenFromCookie(req.cookies.get(EBAY_COOKIE)?.value); }
-  catch (e) { return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 }); }
-  if (!token) return NextResponse.json({ success: false, error: "eBay isn't connected." }, { status: 401 });
+  if (denied) return { res: denied };
+  try {
+    const token = await accessTokenFromCookie(req.cookies.get(EBAY_COOKIE)?.value);
+    if (!token) return { res: NextResponse.json({ success: false, error: "eBay isn't connected." }, { status: 401 }) };
+    return { token };
+  } catch (e) {
+    return { res: NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 }) };
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const a = await auth(req);
+  if (a.res) return a.res;
   try {
     const sp = req.nextUrl.searchParams;
     const offset = Math.max(0, parseInt(sp.get("offset") || "0", 10) || 0);
     const limit = Math.min(100, Math.max(1, parseInt(sp.get("limit") || "40", 10) || 40));
-    const min = Math.max(1, parseFloat(sp.get("min") || "160") || 160);
-    const { total, entries } = await priceCheck(token, await appToken(), offset, limit, min);
+    const min = Math.max(0, parseFloat(sp.get("min") || "160") || 0);
+    const maxRaw = parseFloat(sp.get("max") || "");
+    const max = Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : Infinity;
+    const { total, entries } = await listPriceCandidates(a.token!, await appToken(), offset, limit, min, max);
     return NextResponse.json({ success: true, total, offset, limit, entries });
+  } catch (e) {
+    return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const a = await auth(req);
+  if (a.res) return a.res;
+  try {
+    const body = (await req.json()) as { picks?: PriceCandidate[] };
+    const picks = (body.picks || []).slice(0, 40);
+    return NextResponse.json({ success: true, entries: await comparePrices(await appToken(), picks) });
   } catch (e) {
     return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });
   }

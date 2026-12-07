@@ -2959,15 +2959,20 @@ export async function skuSummary(accessToken: string) {
 
 
 // ── Price check ───────────────────────────────────────────────────────────
-// For live listings priced at or above minPrice, searches eBay's ACTIVE
-// fixed-price listings for the same product (any size) and compares. Browse
-// API only sees asking prices, not sold prices, so this is "what others are
-// asking right now".
-export interface PriceCheckEntry {
+// Step 1 (listPriceCandidates): live listings in a price range, with how many
+// days each has been listed. Step 2 (comparePrices): for the ones the seller
+// picks, search eBay's ACTIVE fixed-price listings for the same product (any
+// size). Browse API only sees asking prices, not sold prices.
+export interface PriceCandidate {
   sku: string;
   title: string;
   listingId?: string;
   myPrice: number;
+  isNew: boolean;
+  daysListed: number | null;
+}
+
+export interface PriceCheckEntry extends PriceCandidate {
   query: string;
   compCount: number;
   compMedian: number | null;
@@ -2988,13 +2993,14 @@ function compQuery(title: string): string {
   return toks.slice(0, 6).join(" ");
 }
 
-export async function priceCheck(
+export async function listPriceCandidates(
   accessToken: string,
   appToken: string,
   offset = 0,
   limit = 40,
-  minPrice = 160
-): Promise<{ total: number; entries: PriceCheckEntry[] }> {
+  minPrice = 160,
+  maxPrice = Infinity
+): Promise<{ total: number; entries: PriceCandidate[] }> {
   const pageResp = await ebayRequest(
     accessToken,
     "GET",
@@ -3002,7 +3008,7 @@ export async function priceCheck(
   );
   const total = Number(pageResp.json?.total || 0);
   const items = ((pageResp.json?.inventoryItems || []) as any[]).filter((it) => it.sku);
-  const out = await runWithConcurrency(items, 8, async (it): Promise<PriceCheckEntry | null> => {
+  const out = await runWithConcurrency(items, 10, async (it): Promise<PriceCandidate | null> => {
     const offerLookup = await ebayRequest(
       accessToken,
       "GET",
@@ -3012,41 +3018,56 @@ export async function priceCheck(
     const live = (offerLookup.json?.offers || []).find((o: any) => o.status === "PUBLISHED");
     if (!live) return null;
     const myPrice = parseFloat(live.pricingSummary?.price?.value);
-    if (!Number.isFinite(myPrice) || myPrice < minPrice) return null;
-    const title: string = it.product?.title || "";
-    const query = compQuery(title);
-    const base: PriceCheckEntry = {
+    if (!Number.isFinite(myPrice) || myPrice < minPrice || myPrice > maxPrice) return null;
+    const listingId = live.listing?.listingId ? String(live.listing.listingId) : undefined;
+    let daysListed: number | null = null;
+    if (listingId) {
+      try {
+        const r = await fetch(
+          `${EBAY_BUY_BASE}/item/get_item_by_legacy_id?legacy_item_id=${encodeURIComponent(listingId)}`,
+          { headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID } }
+        );
+        const j: any = await r.json().catch(() => null);
+        const created = j?.itemCreationDate ? Date.parse(j.itemCreationDate) : NaN;
+        if (Number.isFinite(created)) daysListed = Math.max(0, Math.floor((Date.now() - created) / 86400000));
+      } catch { /* leave null */ }
+    }
+    return {
       sku: String(it.sku),
-      title,
-      listingId: live.listing?.listingId ? String(live.listing.listingId) : undefined,
+      title: it.product?.title || "",
+      listingId,
       myPrice,
-      query,
-      compCount: 0,
-      compMedian: null,
-      compLow: null,
-      ratio: null,
+      isNew: /^NEW/i.test(String(it.condition || "")),
+      daysListed,
     };
+  });
+  return { total, entries: out.filter((x): x is PriceCandidate => x !== null) };
+}
+
+export async function comparePrices(appToken: string, picks: PriceCandidate[]): Promise<PriceCheckEntry[]> {
+  return runWithConcurrency(picks, 6, async (c): Promise<PriceCheckEntry> => {
+    const query = compQuery(c.title);
+    const base: PriceCheckEntry = { ...c, query, compCount: 0, compMedian: null, compLow: null, ratio: null };
     if (!query) return base;
-    const isNew = /^NEW/i.test(String(it.condition || ""));
     try {
       const url = new URL(`${EBAY_BUY_BASE}/item_summary/search`);
       url.searchParams.set("q", query);
       url.searchParams.set("limit", "50");
       url.searchParams.set(
         "filter",
-        `buyingOptions:{FIXED_PRICE},conditionIds:{${isNew ? "1000|1500|1750" : "3000"}}`
+        `buyingOptions:{FIXED_PRICE},conditionIds:{${c.isNew ? "1000|1500|1750" : "3000"}}`
       );
       const r = await fetch(url.toString(), {
         headers: { Authorization: `Bearer ${appToken}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID },
       });
       const j: any = await r.json().catch(() => null);
       if (!r.ok) return base;
-      const must = query.toLowerCase().split(/\s+/).slice(0, 2); // brand + next word must appear
+      const must = query.toLowerCase().split(/\s+/).slice(0, 2);
       const comps = ((j?.itemSummaries || []) as any[])
-        .filter((c) => c?.seller?.username?.toLowerCase() !== "courthousesquaredeals")
-        .filter((c) => must.every((w) => String(c.title || "").toLowerCase().includes(w)))
-        .map((c) => ({ p: parseFloat(c.price?.value), url: String(c.itemWebUrl || ""), t: String(c.title || "") }))
-        .filter((c) => Number.isFinite(c.p))
+        .filter((x) => x?.seller?.username?.toLowerCase() !== "courthousesquaredeals")
+        .filter((x) => must.every((w) => String(x.title || "").toLowerCase().includes(w)))
+        .map((x) => ({ p: parseFloat(x.price?.value), url: String(x.itemWebUrl || ""), t: String(x.title || "") }))
+        .filter((x) => Number.isFinite(x.p))
         .sort((a, b) => a.p - b.p);
       if (!comps.length) return base;
       const mid = comps[Math.floor(comps.length / 2)].p;
@@ -3055,7 +3076,7 @@ export async function priceCheck(
         compCount: comps.length,
         compMedian: mid,
         compLow: comps[0].p,
-        ratio: Math.round((myPrice / mid) * 100) / 100,
+        ratio: Math.round((c.myPrice / mid) * 100) / 100,
         lowUrl: comps[0].url,
         lowTitle: comps[0].t,
       };
@@ -3063,5 +3084,4 @@ export async function priceCheck(
       return base;
     }
   });
-  return { total, entries: out.filter((x): x is PriceCheckEntry => x !== null) };
 }
