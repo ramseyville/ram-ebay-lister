@@ -29,9 +29,11 @@ export default function Diag() {
         live += j.liveInPage;
         unknown += j.unknown;
         problems.push(...j.problems);
+        try { window.localStorage.setItem("diag:problems", JSON.stringify(problems)); } catch { /* none */ }
         if (j.problems.length) setOut(`Scanning… ${offset + 100} of ${total} checked. Problems so far:\n` + JSON.stringify(problems, null, 2));
         offset += 100;
       }
+      try { window.localStorage.setItem("diag:problems", JSON.stringify(problems)); } catch { /* none */ }
       setOut(JSON.stringify({ itemsInInventory: total, liveListings: live, problemCount: problems.length, unknownCount: unknown, problems }, null, 2));
     } catch (e) {
       setOut(String((e as Error).message || e));
@@ -43,6 +45,9 @@ export default function Diag() {
   async function repairAll() {
     let list: { sku: string; listingId?: string }[] = [];
     try { list = JSON.parse(out).problems || []; } catch { /* none */ }
+    if (!list.length) {
+      try { list = JSON.parse(window.localStorage.getItem("diag:problems") || "[]"); } catch { /* none */ }
+    }
     if (!list.length) { setOut("Run the scan first — nothing to repair."); return; }
     const n = parseInt(window.prompt(`Found ${list.length} problem listings. How many to repair now? (Try 1 first, then the rest.)`, "1") || "0", 10);
     if (!n || n < 1) return;
