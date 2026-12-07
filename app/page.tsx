@@ -773,6 +773,11 @@ export default function Home() {
             <strong>Bulk edit prices &amp; quantities</strong>
             <span>Change a whole SKU group at once</span>
           </a>
+          <a href="/pricecheck" className="op-tile">
+            <span className="op-icon" aria-hidden="true">🔎</span>
+            <strong>Price check</strong>
+            <span>Compare your prices with other sellers</span>
+          </a>
         </nav>
       )}
 
