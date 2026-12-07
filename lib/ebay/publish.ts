@@ -1883,6 +1883,20 @@ export async function publishListing(
     const sz = String(listing.size || "").trim();
     if (parseDressShirtSize(sz) || /^1[3-9](?:\.5)?$/.test(sz)) catKey = "mens_top";
   }
+  // Kids' clothing: a title that says Boys/Girls/Youth/Toddler is not a men's or
+  // women's garment, whatever category the model picked (boys' jeans were filed
+  // as Men's Jeans and failed the size check every time). Hand it to the live
+  // category suggester with a kids' hint and the right Department.
+  if (/^(mens|womens)_/.test(catKey)) {
+    const kt = `${listing.title || ""} ${listing.item_type || ""}`.toUpperCase();
+    const kid = /\b(BOY'?S|GIRL'?S|YOUTH|TODDLERS?)\b/.exec(kt);
+    if (kid) {
+      const girls = /GIRL/.test(kid[1]);
+      catKey = "other";
+      listing.category_hint = `${girls ? "Girls'" : "Boys'"} ${listing.item_type || ""} ${listing.category_hint || ""}`.trim();
+      listing.item_specifics = { ...(listing.item_specifics || {}), Department: girls ? "Girls" : "Boys" };
+    }
+  }
   // A bare small number (2–12) on a shirt is a KIDS size (e.g. Johnnie-O boys
   // "10"), never a men's size; men's shirt categories reject it with 25129.
   // Hand it to the live category suggester (as a boys' shirt) instead.
