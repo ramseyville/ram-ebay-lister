@@ -40,6 +40,31 @@ export default function Diag() {
     }
   }
 
+  async function repairAll() {
+    let list: { sku: string; listingId?: string }[] = [];
+    try { list = JSON.parse(out).problems || []; } catch { /* none */ }
+    if (!list.length) { setOut("Run the scan first — nothing to repair."); return; }
+    const n = parseInt(window.prompt(`Found ${list.length} problem listings. How many to repair now? (Try 1 first, then the rest.)`, "1") || "0", 10);
+    if (!n || n < 1) return;
+    list = list.slice(0, n);
+    setBusy(true);
+    let code = "";
+    try { code = window.localStorage.getItem(KEY) || ""; } catch { /* none */ }
+    const headers: Record<string, string> = { "Content-Type": "application/json", ...(code ? { "x-app-secret": code } : {}) };
+    const results: unknown[] = [];
+    for (const [i, it] of list.entries()) {
+      setOut(`Repairing ${i + 1} of ${list.length}…\n` + JSON.stringify(results, null, 2));
+      try {
+        const res = await fetch("/api/ebay/repair-stock", { method: "POST", headers, body: JSON.stringify(it) });
+        results.push(await res.json());
+      } catch (e) {
+        results.push({ sku: it.sku, success: false, error: String((e as Error).message) });
+      }
+    }
+    setOut("Done. buyerStatus should now be IN_STOCK (eBay can take a few minutes to update).\n" + JSON.stringify(results, null, 2));
+    setBusy(false);
+  }
+
   async function run(path: string) {
     setBusy(true);
     setOut("Working… (the buyability scan can take a minute or two)");
@@ -63,6 +88,9 @@ export default function Diag() {
       <p>Read-only checks against your eBay account (must be connected on this device).</p>
       <button disabled={busy} onClick={scanAll} style={{ padding: "10px 16px", marginRight: 12 }}>
         Scan all live listings for “can’t be bought”
+      </button>
+      <button disabled={busy} onClick={repairAll} style={{ padding: "10px 16px", marginTop: 12 }}>
+        Repair the problem listings found by the last scan
       </button>
       <div style={{ marginTop: 16 }}>
         <input
