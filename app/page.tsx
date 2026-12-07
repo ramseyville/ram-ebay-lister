@@ -512,6 +512,10 @@ export default function Home() {
         // "Failed to fetch" = the connection dropped (slow publish, flaky
         // network). Retry once before reporting failure; the server refuses to
         // overwrite a SKU that already went live, so a retry can't double-post.
+        // If the connection drops, the server may still be mid-publish. Do NOT
+        // fire a second publish for the same SKU (two overlapping publishes can
+        // leave a broken listing: no Buy It Now / "out of stock"). Report it
+        // and let the seller check Seller Hub first.
         let res: Response;
         try {
           res = await apiPost("/api/ebay/publish", {
@@ -523,11 +527,9 @@ export default function Home() {
             ...(existingImageUrls ? { existingImageUrls } : {}),
           });
         } catch {
-          res = await apiPost("/api/ebay/publish", {
-            sku: group.sku,
-            listing: postListing,
-            images,
-          });
+          throw new Error(
+            `The connection dropped while posting ${group.sku}. eBay may still have created it — check Seller Hub for this SKU before posting again.`
+          );
         }
         let data = (await readJson(res)) as PubResp;
         // eBay intermittently answers 25001 (generic 500) when full-size photo
