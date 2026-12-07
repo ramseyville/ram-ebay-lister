@@ -26,6 +26,27 @@ export function RenameSku() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ChangeSkuResult | null>(null);
 
+  const [findQ, setFindQ] = useState("");
+  const [found, setFound] = useState<{ sku: string; title: string }[] | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [findErr, setFindErr] = useState("");
+
+  async function handleFind() {
+    setFinding(true);
+    setFindErr("");
+    setFound(null);
+    try {
+      const res = await apiPost("/api/ebay/find-sku", { query: findQ.trim() });
+      const data = (await res.json()) as { success: boolean; matches?: { sku: string; title: string }[]; error?: string };
+      if (data.success) setFound(data.matches || []);
+      else setFindErr(data.error || "Search failed.");
+    } catch (e) {
+      setFindErr((e as Error).message || "Search failed.");
+    } finally {
+      setFinding(false);
+    }
+  }
+
   const canSubmit = oldSku.trim() && newSku.trim() && oldSku.trim() !== newSku.trim() && !busy;
 
   async function handleSubmit() {
@@ -64,6 +85,34 @@ export function RenameSku() {
             Works for any SKU currently live on eBay — no need for the item to
             still be loaded in this app.
           </p>
+          <div className="rename-sku-fields">
+            <input
+              type="text"
+              placeholder="Don't know the SKU? Type words from the title"
+              value={findQ}
+              onChange={(e) => setFindQ(e.target.value)}
+              disabled={finding}
+              style={{ flex: "1 1 100%" }}
+            />
+            <button type="button" className="btn btn-ghost" onClick={handleFind} disabled={finding || findQ.trim().length < 3}>
+              {finding ? "Searching…" : "Find SKU"}
+            </button>
+          </div>
+          {findErr && <div className="rename-sku-error">⚠️ {findErr}</div>}
+          {found && (
+            <div className="rename-sku-hint">
+              {found.length === 0
+                ? "No live app-created listing matches those words."
+                : found.map((m) => (
+                    <div key={m.sku}>
+                      <button type="button" className="btn btn-ghost" onClick={() => setOldSku(m.sku)}>
+                        Use {m.sku}
+                      </button>{" "}
+                      {m.title}
+                    </div>
+                  ))}
+            </div>
+          )}
           <div className="rename-sku-fields">
             <input
               type="text"

@@ -2870,3 +2870,19 @@ export async function auditBuyable(
   });
   return { total, entries: all.filter((x): x is BuyableAuditEntry => x !== null) };
 }
+
+
+// Find SKUs by words in the listing title (the app can't change a SKU on eBay
+// without a full republish, so being able to look the SKU up matters).
+export async function findSkusByTitle(
+  accessToken: string,
+  query: string
+): Promise<{ sku: string; title: string }[]> {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const items = await fetchAllInventoryItems(accessToken);
+  return items
+    .filter((it) => words.every((w) => it.title.toLowerCase().includes(w) || it.sku.toLowerCase() === w))
+    .slice(0, 25)
+    .map((it) => ({ sku: it.sku, title: it.title }));
+}
