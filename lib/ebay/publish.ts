@@ -1145,6 +1145,24 @@ export async function updateOfferQuantity(
     `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`
   );
   const offer = offerLookup.ok ? (offerLookup.json?.offers || [])[0] : null;
+
+  // The offer can carry its own availableQuantity, which overrides the
+  // inventory item's quantity on the live listing. Updating only the
+  // inventory item left the listing at its old count, so keep the offer in
+  // step whenever it has one set.
+  if (offer?.offerId && offer.availableQuantity != null && Number(offer.availableQuantity) !== newQuantity) {
+    const offUpd = await ebayRequest(accessToken, "PUT", `${EBAY_INV_BASE}/offer/${offer.offerId}`, {
+      body: updateOfferBody({ ...offer, availableQuantity: newQuantity }),
+      extraHeaders: CL,
+    });
+    if (![200, 201, 204].includes(offUpd.status)) {
+      return {
+        success: false,
+        error: `Inventory saved but eBay rejected the offer quantity (${offUpd.status}): ${offUpd.text.slice(0, 1800)}`,
+      };
+    }
+  }
+
   if (offer?.offerId && (offer.status === "PUBLISHED" || offer.listing?.listingId)) {
     const pub = await ebayRequest(
       accessToken,

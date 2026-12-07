@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
 
   const get = async (path: string) => {
     const r = await fetch(`${EBAY_INV_BASE}${path}`, {
-      headers: { Authorization: `Bearer ${token}`, "Content-Language": "en-US", Accept: "application/json" },
+      headers: { Authorization: `Bearer ${token}`, "Content-Language": "en-US", "Accept-Language": "en-US", Accept: "application/json" },
     });
     let json: any = null;
     try { json = await r.json(); } catch { /* none */ }

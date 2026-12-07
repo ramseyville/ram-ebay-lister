@@ -3,18 +3,20 @@ import { EBAY_COOKIE, accessTokenFromCookie } from "@/lib/ebay/session";
 import { guardApiRequest } from "@/lib/api-guard";
 import { updateOfferQuantity } from "@/lib/ebay/publish";
 import { appToken } from "@/lib/ebay/taxonomy";
-import { EBAY_BUY_BASE, EBAY_MARKETPLACE_ID } from "@/lib/ebay/config";
+import { EBAY_BUY_BASE, EBAY_INV_BASE, EBAY_MARKETPLACE_ID } from "@/lib/ebay/config";
 
 // Re-syncs a live listing whose buyers see "out of stock" although the
-// inventory says 1: re-saves the inventory item at quantity 1 and republishes
-// the offer (the same call the app's quantity editor uses), then re-checks
-// what a buyer sees. POST { sku, listingId }.
+// inventory has stock: re-saves the inventory item and republishes the offer
+// (the same call the app's quantity editor uses), then re-checks what a buyer
+// sees. POST { sku, listingId, quantity? }. Without a quantity it keeps the
+// quantity eBay already holds (never forcing it down to 1), using 1 only when
+// that is missing or 0.
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   const denied = guardApiRequest(req, { skipRateLimit: true });
   if (denied) return denied;
-  let body: { sku?: string; listingId?: string };
+  let body: { sku?: string; listingId?: string; quantity?: number };
   try { body = await req.json(); } catch { return NextResponse.json({ success: false, error: "Bad request." }, { status: 400 }); }
   const sku = String(body.sku || "").trim();
   if (!sku) return NextResponse.json({ success: false, error: "Missing sku." }, { status: 400 });
@@ -23,7 +25,25 @@ export async function POST(req: NextRequest) {
   catch (e) { return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 }); }
   if (!token) return NextResponse.json({ success: false, error: "eBay isn't connected." }, { status: 401 });
 
-  const r = await updateOfferQuantity(token, sku, 1);
+  let qty = Number(body.quantity);
+  if (!Number.isInteger(qty) || qty < 1) {
+    qty = 1;
+    try {
+      const h = { Authorization: `Bearer ${token}`, "Accept-Language": "en-US", Accept: "application/json" };
+      const enc = encodeURIComponent(sku);
+      const [it, of] = await Promise.all([
+        fetch(`${EBAY_INV_BASE}/inventory_item/${enc}`, { headers: h }).then((x) => x.json()).catch(() => null),
+        fetch(`${EBAY_INV_BASE}/offer?sku=${enc}&marketplace_id=${EBAY_MARKETPLACE_ID}`, { headers: h }).then((x) => x.json()).catch(() => null),
+      ]);
+      const held = Math.max(
+        Number(it?.availability?.shipToLocationAvailability?.quantity) || 0,
+        Number(of?.offers?.[0]?.availableQuantity) || 0
+      );
+      if (held >= 1) qty = held;
+    } catch { /* fall back to 1 */ }
+  }
+
+  const r = await updateOfferQuantity(token, sku, qty);
   if (!r.success) return NextResponse.json({ success: false, sku, error: r.error });
 
   let buyerStatus = "UNKNOWN";
@@ -38,5 +58,5 @@ export async function POST(req: NextRequest) {
       buyerStatus = String(j?.estimatedAvailabilities?.[0]?.estimatedAvailabilityStatus || "UNKNOWN");
     } catch { /* leave UNKNOWN */ }
   }
-  return NextResponse.json({ success: true, sku, buyerStatus });
+  return NextResponse.json({ success: true, sku, quantity: qty, buyerStatus });
 }
