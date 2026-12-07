@@ -21,6 +21,7 @@ export default function PriceCheck() {
   const [max, setMax] = useState("");
   const [days, setDays] = useState("0");
   const [skuStarts, setSkuStarts] = useState("");
+  const [words, setWords] = useState("");
   const [cands, setCands] = useState<Cand[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [rows, setRows] = useState<Row[]>([]);
@@ -41,8 +42,10 @@ export default function PriceCheck() {
         if (!j.success) { setStatus(JSON.stringify(j)); setBusy(false); return; }
         total = j.total;
         const sw = skuStarts.trim().toLowerCase();
+        const kw = words.toLowerCase().split(/\s+/).filter(Boolean);
         for (const c of j.entries as Cand[]) {
           if (sw && !c.sku.toLowerCase().startsWith(sw)) continue;
+          if (kw.length && !kw.every((w) => c.title.toLowerCase().includes(w))) continue;
           if (minDays && (c.daysListed === null || c.daysListed < minDays)) continue;
           all.push(c);
         }
@@ -109,6 +112,7 @@ export default function PriceCheck() {
         to $ <input value={max} placeholder="no limit" onChange={(e) => setMax(e.target.value)} style={{ width: 80 }} />{" "}
         Listed at least <input value={days} onChange={(e) => setDays(e.target.value)} style={{ width: 55 }} /> days{" "}
         SKU starts with <input value={skuStarts} placeholder="any" onChange={(e) => setSkuStarts(e.target.value)} style={{ width: 80 }} />{" "}
+        Title contains <input value={words} placeholder="e.g. peter millar" onChange={(e) => setWords(e.target.value)} style={{ width: 150 }} />{" "}
         <button onClick={find} disabled={busy}>{busy ? "Working…" : "Find listings"}</button>
       </p>
       <p>{status}</p>
