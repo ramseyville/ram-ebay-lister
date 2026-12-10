@@ -4,7 +4,7 @@ import { guardApiRequest } from "@/lib/api-guard";
 import { fixListingSize } from "@/lib/ebay/publish";
 
 // Applies audited size corrections to live listings, a few per call.
-export const maxDuration = 120;
+export const maxDuration = 280;
 
 export async function POST(req: NextRequest) {
   const denied = guardApiRequest(req, { skipRateLimit: true });
@@ -16,7 +16,6 @@ export async function POST(req: NextRequest) {
   try { token = await accessTokenFromCookie(req.cookies.get(EBAY_COOKIE)?.value); }
   catch (e) { return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 }); }
   if (!token) return NextResponse.json({ success: false, error: "eBay isn't connected." }, { status: 401 });
-  const results = [];
-  for (const f of fixes) results.push(await fixListingSize(token, String(f.sku || ""), String(f.size || "")));
+  const results = await Promise.all(fixes.map((f) => fixListingSize(token!, String(f.sku || ""), String(f.size || ""))));
   return NextResponse.json({ success: true, results });
 }

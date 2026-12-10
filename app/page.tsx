@@ -671,9 +671,9 @@ export default function Home() {
     const failed: string[] = [];
     const done = new Set<string>();
     try {
-      for (let i = 0; i < todo.length; i += 6) {
+      for (let i = 0; i < todo.length; i += 3) {
         setSizeFixMsg(`Fixing… ${i} of ${todo.length}`);
-        const chunk = todo.slice(i, i + 6);
+        const chunk = todo.slice(i, i + 3);
         const res = await apiPost("/api/ebay/fix-sizes", { fixes: chunk.map((r) => ({ sku: r.sku, size: r.suggestedValue })) });
         const data = await res.json();
         if (!data.success) { failed.push(data.error || "request failed"); break; }

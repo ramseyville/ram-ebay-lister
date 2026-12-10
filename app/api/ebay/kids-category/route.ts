@@ -37,8 +37,7 @@ export async function POST(req: NextRequest) {
   if (a.res) return a.res;
   try {
     const body = (await req.json()) as { moves?: { sku: string; kind: "Boys" | "Girls"; type: string }[] };
-    const results = [];
-    for (const m of (body.moves || []).slice(0, 4)) results.push(await moveToKidsCategory(a.token!, m.sku, m.kind, m.type));
+    const results = await Promise.all((body.moves || []).slice(0, 3).map((m) => moveToKidsCategory(a.token!, m.sku, m.kind, m.type)));
     return NextResponse.json({ success: true, results });
   } catch (e) {
     return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });

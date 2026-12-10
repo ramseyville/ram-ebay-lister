@@ -49,9 +49,9 @@ export default function KidsCat() {
     const msgs: string[] = [];
     const done = new Set<string>();
     try {
-      for (let i = 0; i < todo.length; i += 3) {
+      for (let i = 0; i < todo.length; i += 2) {
         setStatus(`Moving… ${i} of ${todo.length}`);
-        const res = await fetch("/api/ebay/kids-category", { method: "POST", headers, body: JSON.stringify({ moves: todo.slice(i, i + 3).map((r) => ({ sku: r.sku, kind: r.kind, type: r.type })) }) });
+        const res = await fetch("/api/ebay/kids-category", { method: "POST", headers, body: JSON.stringify({ moves: todo.slice(i, i + 2).map((r) => ({ sku: r.sku, kind: r.kind, type: r.type })) }) });
         const j = await res.json();
         if (!j.success) { msgs.push(j.error || "request failed"); break; }
         for (const r of j.results) {
