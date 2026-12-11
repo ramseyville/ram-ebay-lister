@@ -130,10 +130,10 @@ export default function Diag() {
         <input
           value={sku}
           onChange={(e) => setSku(e.target.value)}
-          placeholder="SKU"
+          placeholder="SKU or eBay item number"
           style={{ padding: 8, marginRight: 8 }}
         />
-        <button disabled={busy || !sku.trim()} onClick={() => run(`/api/ebay/inspect-sku?sku=${encodeURIComponent(sku.trim())}`)} style={{ padding: "8px 14px" }}>
+        <button disabled={busy || !sku.trim()} onClick={() => run(/^\d{9,}$/.test(sku.trim()) ? `/api/ebay/inspect-sku?item=${sku.trim()}` : `/api/ebay/inspect-sku?sku=${encodeURIComponent(sku.trim())}`)} style={{ padding: "8px 14px" }}>
           Inspect SKU
         </button>
       </div>

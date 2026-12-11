@@ -1,19 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { EBAY_COOKIE, accessTokenFromCookie } from "@/lib/ebay/session";
 import { guardApiRequest } from "@/lib/api-guard";
-import { EBAY_INV_BASE, EBAY_MARKETPLACE_ID } from "@/lib/ebay/config";
+import { EBAY_INV_BASE, EBAY_MARKETPLACE_ID, EBAY_TRADING } from "@/lib/ebay/config";
 
 // Read-only diagnostic: what eBay itself holds for a SKU — the inventory
 // item's quantity and the offer's status/listing — to explain a live listing
 // that shows "out of stock" or has no Buy It Now button. Open while the app
 // is connected to eBay:  /api/ebay/inspect-sku?sku=<SKU>
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const denied = guardApiRequest(req);
   if (denied) return denied;
-  const sku = (req.nextUrl.searchParams.get("sku") || "").trim();
-  if (!sku) return NextResponse.json({ success: false, error: "Pass ?sku=<SKU>" }, { status: 400 });
+  let sku = (req.nextUrl.searchParams.get("sku") || "").trim();
+  const itemId = (req.nextUrl.searchParams.get("item") || "").replace(/\D/g, "");
+  if (!sku && !itemId) return NextResponse.json({ success: false, error: "Pass ?sku=<SKU> or ?item=<eBay item number>" }, { status: 400 });
 
   let token: string | null;
   try {
@@ -22,6 +23,50 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });
   }
   if (!token) return NextResponse.json({ success: false, error: "eBay isn't connected." }, { status: 401 });
+
+  // By item number: ask eBay's Trading API what the live listing itself says
+  // (quantity, sold, status, Best Offer, and which SKU it carries).
+  let trading: Record<string, string | null> | null = null;
+  if (itemId) {
+    try {
+      const r = await fetch(EBAY_TRADING, {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/xml",
+          "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+          "X-EBAY-API-CALL-NAME": "GetItem",
+          "X-EBAY-API-SITEID": "0",
+          "X-EBAY-API-IAF-TOKEN": token,
+        },
+        body: `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${itemId}</ItemID><DetailLevel>ReturnAll</DetailLevel></GetItemRequest>`,
+      });
+      const t = await r.text();
+      const tag = (n: string) => new RegExp(`<${n}>([^<]*)</${n}>`).exec(t)?.[1] ?? null;
+      trading = {
+        http: String(r.status),
+        ack: tag("Ack"),
+        error: tag("ShortMessage"),
+        sku: tag("SKU"),
+        quantity: tag("Quantity"),
+        quantityAvailable: tag("QuantityAvailable"),
+        quantitySold: tag("QuantitySold"),
+        listingStatus: tag("ListingStatus"),
+        listingType: tag("ListingType"),
+        listingDuration: tag("ListingDuration"),
+        startTime: tag("StartTime"),
+        bestOfferEnabled: tag("BestOfferEnabled"),
+        bestOfferCount: tag("BestOfferCount"),
+        hideFromSearch: tag("ReasonHideFromSearch"),
+        currentPrice: tag("CurrentPrice"),
+        location: tag("Location"),
+        postalCode: tag("PostalCode"),
+      };
+      if (!sku && trading.sku) sku = trading.sku;
+    } catch (e) {
+      trading = { error: (e as Error).message };
+    }
+  }
+  if (!sku) return NextResponse.json({ success: true, itemId, trading, note: "No SKU on that listing (not created through the Inventory API?)" });
 
   const get = async (path: string) => {
     const r = await fetch(`${EBAY_INV_BASE}${path}`, {
@@ -37,6 +82,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     success: true,
     sku,
+    itemId: itemId || null,
+    trading,
     inventoryItem: {
       status: item.status,
       quantity: item.json?.availability?.shipToLocationAvailability?.quantity ?? null,
@@ -51,6 +98,11 @@ export async function GET(req: NextRequest) {
       soldQuantity: o.listing?.soldQuantity ?? null,
       price: o.pricingSummary?.price?.value ?? null,
       quantityLimitPerBuyer: o.quantityLimitPerBuyer ?? null,
+      merchantLocationKey: o.merchantLocationKey ?? null,
+      listingDuration: o.listingDuration ?? null,
+      lotSize: o.lotSize ?? null,
+      bestOfferTerms: o.listingPolicies?.bestOfferTerms ?? null,
+      eBayPlusIfEligible: o.listingPolicies?.eBayPlusIfEligible ?? null,
     })),
     offersStatus: offers.status,
   });
