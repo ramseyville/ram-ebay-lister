@@ -113,6 +113,36 @@ export default function Diag() {
     }
   }
 
+  async function checkKnown() {
+    setBusy(true);
+    let code = "";
+    try { code = window.localStorage.getItem(KEY) || ""; } catch { /* none */ }
+    if (!code) code = window.prompt("Access code for this app:") || "";
+    const headers: Record<string, string> = code ? { "x-app-secret": code } : {};
+    const lines: string[] = [];
+    let idx = 0;
+    const worker = async () => {
+      while (idx < KNOWN.length) {
+        const k = KNOWN[idx++];
+        try {
+          const q = k.listingId ? `item=${k.listingId}` : `sku=${encodeURIComponent(k.sku)}`;
+          const j = await (await fetch(`/api/ebay/inspect-sku?${q}`, { headers })).json();
+          const o = (j.offers || [])[0] || {};
+          const bo = (j.bestOffers || []).map((b: { status?: string; quantity?: string; buyer?: string }) => `${b.status}/${b.quantity}`).join(" ") || "none";
+          lines.push(`${k.sku}: stock ${j.inventoryItem?.quantity ?? "?"}, SOLD ${o.soldQuantity ?? "?"}, listing ${o.listingStatus ?? "?"}, offers: ${bo}`);
+        } catch (e) {
+          lines.push(`${k.sku}: error ${(e as Error).message}`);
+        }
+        setOut(`Checking… ${lines.length} of ${KNOWN.length}\n` + lines.join("\n"));
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    lines.sort();
+    const sold = lines.filter((l) => /SOLD [1-9]/.test(l)).length;
+    setOut(`${sold} of ${lines.length} have sold at least one unit.\n\n` + lines.join("\n"));
+    setBusy(false);
+  }
+
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: 20, fontFamily: "system-ui" }}>
       <h1>Diagnostics</h1>
@@ -126,6 +156,11 @@ export default function Diag() {
       <button disabled={busy} onClick={repairAll} style={{ padding: "10px 16px", marginTop: 12 }}>
         Repair the problem listings found by the last scan
       </button>
+      <div style={{ marginTop: 12 }}>
+        <button disabled={busy} onClick={checkKnown} style={{ padding: "10px 16px" }}>
+          Check the 22 known problem listings (stock, sold, offers)
+        </button>
+      </div>
       <div style={{ marginTop: 16 }}>
         <input
           value={sku}

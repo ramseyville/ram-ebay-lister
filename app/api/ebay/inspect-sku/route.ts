@@ -12,7 +12,7 @@ function tag2(t: string, n: string) { return new RegExp(`<${n}>([^<]*)</${n}>`).
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
-  const denied = guardApiRequest(req);
+  const denied = guardApiRequest(req, { skipRateLimit: true });
   if (denied) return denied;
   let sku = (req.nextUrl.searchParams.get("sku") || "").trim();
   const itemId = (req.nextUrl.searchParams.get("item") || "").replace(/\D/g, "");
