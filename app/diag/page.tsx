@@ -125,8 +125,12 @@ export default function Diag() {
       while (idx < KNOWN.length) {
         const k = KNOWN[idx++];
         try {
-          const q = k.listingId ? `item=${k.listingId}` : `sku=${encodeURIComponent(k.sku)}`;
-          const j = await (await fetch(`/api/ebay/inspect-sku?${q}`, { headers })).json();
+          let item = k.listingId;
+          if (!item) {
+            const first = await (await fetch(`/api/ebay/inspect-sku?sku=${encodeURIComponent(k.sku)}`, { headers })).json();
+            item = first.offers?.[0]?.listingId || "";
+          }
+          const j = await (await fetch(`/api/ebay/inspect-sku?${item ? `item=${item}` : `sku=${encodeURIComponent(k.sku)}`}`, { headers })).json();
           const o = (j.offers || [])[0] || {};
           const bo = (j.bestOffers || []).map((b: { status?: string; quantity?: string; buyer?: string }) => `${b.status}/${b.quantity}`).join(" ") || "none";
           lines.push(`${k.sku}: stock ${j.inventoryItem?.quantity ?? "?"}, SOLD ${o.soldQuantity ?? "?"}, listing ${o.listingStatus ?? "?"}, offers: ${bo}`);
@@ -139,7 +143,8 @@ export default function Diag() {
     await Promise.all([worker(), worker(), worker()]);
     lines.sort();
     const sold = lines.filter((l) => /SOLD [1-9]/.test(l)).length;
-    setOut(`${sold} of ${lines.length} have sold at least one unit.\n\n` + lines.join("\n"));
+    const acc = lines.filter((l) => /Accepted/.test(l)).length;
+    setOut(`${sold} of ${lines.length} have sold at least one unit; ${acc} have an earlier Accepted offer.\n\n` + lines.join("\n"));
     setBusy(false);
   }
 
