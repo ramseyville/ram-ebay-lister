@@ -7,6 +7,8 @@ import { EBAY_INV_BASE, EBAY_MARKETPLACE_ID, EBAY_TRADING } from "@/lib/ebay/con
 // item's quantity and the offer's status/listing — to explain a live listing
 // that shows "out of stock" or has no Buy It Now button. Open while the app
 // is connected to eBay:  /api/ebay/inspect-sku?sku=<SKU>
+function tag2(t: string, n: string) { return new RegExp(`<${n}>([^<]*)</${n}>`).exec(t)?.[1] ?? null; }
+
 export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
@@ -66,7 +68,38 @@ export async function GET(req: NextRequest) {
       trading = { error: (e as Error).message };
     }
   }
-  if (!sku) return NextResponse.json({ success: true, itemId, trading, note: "No SKU on that listing (not created through the Inventory API?)" });
+  // Open Best Offers on the listing: each accepted/countered/pending offer can
+  // hold units back from other buyers' checkout.
+  let bestOffers: Record<string, string | null>[] | null = null;
+  if (itemId) {
+    try {
+      const r = await fetch(EBAY_TRADING, {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/xml",
+          "X-EBAY-API-COMPATIBILITY-LEVEL": "1193",
+          "X-EBAY-API-CALL-NAME": "GetBestOffers",
+          "X-EBAY-API-SITEID": "0",
+          "X-EBAY-API-IAF-TOKEN": token,
+        },
+        body: `<?xml version="1.0" encoding="utf-8"?><GetBestOffersRequest xmlns="urn:ebay:apis:eBLBaseComponents"><ItemID>${itemId}</ItemID><BestOfferStatus>All</BestOfferStatus><DetailLevel>ReturnAll</DetailLevel></GetBestOffersRequest>`,
+      });
+      const t = await r.text();
+      const blocks = t.match(/<BestOffer>[\s\S]*?<\/BestOffer>/g) || [];
+      bestOffers = blocks.map((b) => {
+        const tag = (n: string) => new RegExp(`<${n}[^>]*>([^<]*)</${n}>`).exec(b)?.[1] ?? null;
+        return {
+          id: tag("BestOfferID"), status: tag("Status"), quantity: tag("Quantity"),
+          price: tag("Price"), expires: tag("ExpirationTime"), buyer: tag("UserID"),
+          type: tag("BestOfferCodeType"), role: tag("CallStatus"),
+        };
+      });
+      if (!blocks.length) bestOffers = [{ note: tag2(t, "ShortMessage") || `HTTP ${r.status}, no offers returned` }];
+    } catch (e) {
+      bestOffers = [{ note: (e as Error).message }];
+    }
+  }
+  if (!sku) return NextResponse.json({ success: true, itemId, trading, bestOffers, note: "No SKU on that listing (not created through the Inventory API?)" });
 
   const get = async (path: string) => {
     const r = await fetch(`${EBAY_INV_BASE}${path}`, {
@@ -84,6 +117,7 @@ export async function GET(req: NextRequest) {
     sku,
     itemId: itemId || null,
     trading,
+    bestOffers,
     inventoryItem: {
       status: item.status,
       quantity: item.json?.availability?.shipToLocationAvailability?.quantity ?? null,
