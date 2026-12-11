@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
 
   let qty = Number(body.quantity);
   if (!Number.isInteger(qty) || qty < 1) {
-    qty = 1;
+    qty = 0;
     try {
       const h = { Authorization: `Bearer ${token}`, "Accept-Language": "en-US", Accept: "application/json" };
       const enc = encodeURIComponent(sku);
@@ -40,7 +40,11 @@ export async function POST(req: NextRequest) {
         Number(of?.offers?.[0]?.availableQuantity) || 0
       );
       if (held >= 1) qty = held;
-    } catch { /* fall back to 1 */ }
+    } catch {
+      return NextResponse.json({ success: false, sku, error: "Couldn't read the current stock from eBay; not touching it." });
+    }
+    // Never invent stock: a listing eBay holds at 0 is sold out, not broken.
+    if (qty < 1) return NextResponse.json({ success: true, sku, skipped: true, note: "Sold out (0 in stock) — left alone." });
   }
 
   const r = await updateOfferQuantity(token, sku, qty);

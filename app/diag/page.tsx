@@ -170,6 +170,23 @@ export default function Diag() {
         />
         <button disabled={busy || !sku.trim()} onClick={() => run(/^\d{9,}$/.test(sku.trim()) ? `/api/ebay/inspect-sku?item=${sku.trim()}` : `/api/ebay/inspect-sku?sku=${encodeURIComponent(sku.trim())}`)} style={{ padding: "8px 14px" }}>
           Inspect SKU
+        </button>{" "}
+        <button
+          disabled={busy || !sku.trim() || /^\d{9,}$/.test(sku.trim())}
+          onClick={async () => {
+            setBusy(true);
+            let code = "";
+            try { code = window.localStorage.getItem(KEY) || ""; } catch { /* none */ }
+            if (!code) code = window.prompt("Access code for this app:") || "";
+            try {
+              const res = await fetch("/api/ebay/repair-stock", { method: "POST", headers: { "Content-Type": "application/json", ...(code ? { "x-app-secret": code } : {}) }, body: JSON.stringify({ sku: sku.trim() }) });
+              setOut(JSON.stringify(await res.json(), null, 2));
+            } catch (e) { setOut(String((e as Error).message || e)); }
+            setBusy(false);
+          }}
+          style={{ padding: "8px 14px" }}
+        >
+          Repair this SKU
         </button>
       </div>
       <pre style={{ marginTop: 20, whiteSpace: "pre-wrap", fontSize: 13 }}>{out}</pre>
