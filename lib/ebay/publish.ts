@@ -1703,34 +1703,61 @@ export async function fetchAccountSetup(accessToken: string): Promise<AccountSet
   };
 }
 
-async function fetchOrCreateLocation(accessToken: string): Promise<string> {
+// Ship-from ZIP: Mark ships from Argyle, TX 76226. A location whose ZIP isn't
+// this one (e.g. the old default 10001/11230 in New York) is never reused.
+const SHIP_FROM_ZIP = (process.env.EBAY_LOCATION_POSTAL_CODE || "76226").trim();
+const SHIP_FROM_KEY = `ARGYLE_${SHIP_FROM_ZIP.slice(0, 5)}`;
+
+export async function fetchOrCreateLocation(accessToken: string): Promise<string> {
   const list = await ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/location`);
   if (list.ok) {
     for (const loc of list.json?.locations || []) {
-      if (loc.merchantLocationStatus === "ENABLED" && loc.merchantLocationKey) {
+      const zip = String(loc.location?.address?.postalCode || "");
+      if (loc.merchantLocationStatus === "ENABLED" && loc.merchantLocationKey && zip.startsWith(SHIP_FROM_ZIP.slice(0, 5))) {
         return loc.merchantLocationKey;
       }
     }
   }
-  const key = "HOME_OFFICE";
   const payload = {
-    name: "Home Office",
+    name: "Argyle TX",
     merchantLocationStatus: "ENABLED",
     locationTypes: ["WAREHOUSE"],
     location: {
-      address: {
-        // Set EBAY_LOCATION_POSTAL_CODE to your own ZIP. Only used the first
-        // time, to create an inventory location if you don't already have one.
-        postalCode: process.env.EBAY_LOCATION_POSTAL_CODE || "10001",
-        country: "US",
-      },
+      address: { city: "Argyle", stateOrProvince: "TX", postalCode: SHIP_FROM_ZIP, country: "US" },
     },
   };
-  await ebayRequest(accessToken, "POST", `${EBAY_INV_BASE}/location/${key}`, {
+  await ebayRequest(accessToken, "POST", `${EBAY_INV_BASE}/location/${SHIP_FROM_KEY}`, {
     body: payload,
     extraHeaders: { "Content-Language": "en-US" },
   });
-  return key;
+  return SHIP_FROM_KEY;
+}
+
+// Re-point one live listing at the given ship-from location and republish.
+export async function moveListingLocation(
+  accessToken: string,
+  sku: string,
+  locationKey: string
+): Promise<{ sku: string; status: "moved" | "already" | "skipped" | "failed"; error?: string }> {
+  const lookup = await ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`);
+  if (!lookup.ok) return { sku, status: "failed", error: `offer lookup ${lookup.status}` };
+  const offer = (lookup.json?.offers || []).find((o: any) => o.status === "PUBLISHED");
+  if (!offer) return { sku, status: "skipped" };
+  if (offer.merchantLocationKey === locationKey) return { sku, status: "already" };
+  const put = await ebayRequest(accessToken, "PUT", `${EBAY_INV_BASE}/offer/${offer.offerId}`, {
+    body: updateOfferBody({ ...offer, merchantLocationKey: locationKey }),
+    extraHeaders: CL,
+  });
+  if (![200, 201, 204].includes(put.status)) return { sku, status: "failed", error: `update ${put.status}: ${put.text.slice(0, 200)}` };
+  const pub = await ebayRequest(accessToken, "POST", `${EBAY_INV_BASE}/offer/${offer.offerId}/publish`, { extraHeaders: CL });
+  if (!pub.ok) return { sku, status: "failed", error: `republish ${pub.status}: ${pub.text.slice(0, 200)}` };
+  return { sku, status: "moved" };
+}
+
+// One inventory page of SKUs (for walking every listing).
+export async function inventorySkuPage(accessToken: string, offset: number, limit: number): Promise<{ total: number; skus: string[] }> {
+  const r = await ebayRequest(accessToken, "GET", `${EBAY_INV_BASE}/inventory_item?limit=${limit}&offset=${offset}`);
+  return { total: Number(r.json?.total || 0), skus: ((r.json?.inventoryItems || []) as any[]).map((x) => String(x.sku)).filter(Boolean) };
 }
 
 // ── The full publish flow for one item ───────────────────────────────────────
