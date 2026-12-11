@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { EBAY_COOKIE, accessTokenFromCookie } from "@/lib/ebay/session";
 import { guardApiRequest } from "@/lib/api-guard";
-import { EBAY_INV_BASE, EBAY_MARKETPLACE_ID, EBAY_TRADING } from "@/lib/ebay/config";
+import { EBAY_INV_BASE, EBAY_MARKETPLACE_ID, EBAY_TRADING, EBAY_BUY_BASE } from "@/lib/ebay/config";
+import { appToken } from "@/lib/ebay/taxonomy";
 
 // Read-only diagnostic: what eBay itself holds for a SKU — the inventory
 // item's quantity and the offer's status/listing — to explain a live listing
@@ -99,7 +100,19 @@ export async function GET(req: NextRequest) {
       bestOffers = [{ note: (e as Error).message }];
     }
   }
-  if (!sku) return NextResponse.json({ success: true, itemId, trading, bestOffers, note: "No SKU on that listing (not created through the Inventory API?)" });
+  // What a buyer sees right now (Browse API).
+  let buyerView: Record<string, unknown> | null = null;
+  if (itemId) {
+    try {
+      const r = await fetch(`${EBAY_BUY_BASE}/item/get_item_by_legacy_id?legacy_item_id=${itemId}`, {
+        headers: { Authorization: `Bearer ${await appToken()}`, "X-EBAY-C-MARKETPLACE-ID": EBAY_MARKETPLACE_ID },
+      });
+      const j: any = await r.json().catch(() => null);
+      const a = j?.estimatedAvailabilities?.[0];
+      buyerView = { http: r.status, status: a?.estimatedAvailabilityStatus ?? null, remaining: a?.estimatedRemainingQuantity ?? null, sold: a?.estimatedSoldQuantity ?? null };
+    } catch (e) { buyerView = { error: (e as Error).message }; }
+  }
+  if (!sku) return NextResponse.json({ success: true, itemId, trading, bestOffers, buyerView, note: "No SKU on that listing (not created through the Inventory API?)" });
 
   const get = async (path: string) => {
     const r = await fetch(`${EBAY_INV_BASE}${path}`, {
@@ -117,6 +130,7 @@ export async function GET(req: NextRequest) {
     sku,
     itemId: itemId || null,
     trading,
+    buyerView,
     bestOffers,
     inventoryItem: {
       status: item.status,

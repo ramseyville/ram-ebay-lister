@@ -51,6 +51,15 @@ export async function POST(req: NextRequest) {
   if (!r.success) return NextResponse.json({ success: false, sku, error: r.error });
 
   let buyerStatus = "UNKNOWN";
+  if (!body.listingId) {
+    try {
+      const lk = await fetch(`${EBAY_INV_BASE}/offer?sku=${encodeURIComponent(sku)}&marketplace_id=${EBAY_MARKETPLACE_ID}`, {
+        headers: { Authorization: `Bearer ${token}`, "Accept-Language": "en-US", Accept: "application/json" },
+      }).then((x) => x.json());
+      const id = (lk?.offers || []).find((o: any) => o.status === "PUBLISHED")?.listing?.listingId;
+      if (id) body.listingId = String(id);
+    } catch { /* leave unknown */ }
+  }
   if (body.listingId) {
     try {
       await new Promise((res) => setTimeout(res, 3000));
