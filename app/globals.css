@@ -1425,3 +1425,6 @@ textarea {
   border-color: var(--color-accent);
   transform: translateY(-1px);
 }
+
+.admin-tools { margin: 2rem 0 1rem; border-top: 1px solid var(--border, #ddd); padding-top: 0.75rem; }
+.admin-tools > summary { cursor: pointer; font-weight: 600; color: var(--muted, #666); padding: 0.4rem 0; }

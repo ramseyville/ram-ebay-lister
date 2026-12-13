@@ -1044,6 +1044,8 @@ export default function Home() {
           </p>
         );
       })()}
+      <details className="admin-tools">
+        <summary>⚙️ Admin &amp; one-time tools</summary>
       {ebayConnected && (
         <div className="footnote size-audit">
           <button
@@ -1128,6 +1130,7 @@ export default function Home() {
           <a href="/privacy" className="tool-btn">🔒 Privacy</a>
         </div>
       </section>
+      </details>
     </main>
   );
 }
