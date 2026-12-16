@@ -10,6 +10,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  normalizeWaistLength,
   strictSizeMatch,
   cleanSizeBase,
   sizeParts,
@@ -348,5 +349,19 @@ describe("strictSizeMatch", () => {
     expect(strictSizeMatch("1XL", ["XL", "1X", "2X"])).toBe("1X");
     expect(strictSizeMatch("1XL", ["S", "M", "XL"])).toBe("XL");
     expect(strictSizeMatch("1X", ["1X", "2X"])).toBe("1X");
+  });
+});
+
+describe("normalizeWaistLength", () => {
+  it("standardizes waist/length", () => {
+    expect(normalizeWaistLength("34 / 32")).toBe("34x32");
+    expect(normalizeWaistLength("34/32")).toBe("34x32");
+    expect(normalizeWaistLength("W34 L32")).toBe("34x32");
+    expect(normalizeWaistLength("32X30")).toBe("32x30");
+  });
+  it("leaves other sizes alone", () => {
+    expect(normalizeWaistLength("16.5 34/35")).toBe("16.5 34/35");
+    expect(normalizeWaistLength("XL")).toBe("XL");
+    expect(normalizeWaistLength("16 34/35")).toBe("16 34/35");
   });
 });

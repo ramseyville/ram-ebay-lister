@@ -1,3 +1,4 @@
+import { normalizeWaistLength } from "@/lib/ebay/size-logic";
 import { fixNeckSizedShirt } from "@/lib/ebay/shirt-category";
 import { NextRequest, NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -69,9 +70,9 @@ function searchTools(wanted = true): Anthropic.Messages.ToolUnion[] {
     : [{ type: "web_search_20250305", name: "web_search", max_uses: 1 }];
 }
 
-function toImageBlocks(images: AnalyzeRequestBody["images"]): ImageBlock[] {
+function toImageBlocks(images: AnalyzeRequestBody["images"], limit = MAX_IMAGES): ImageBlock[] {
   const blocks: ImageBlock[] = [];
-  for (const img of images.slice(0, MAX_IMAGES)) {
+  for (const img of images.slice(0, limit)) {
     const block = toImageBlock(img);
     if (block) blocks.push(block);
   }
@@ -167,8 +168,10 @@ async function recoverMissingSize(
             {
               type: "text",
               text:
-                'Read the clothing SIZE printed on the size tag or neck label in these photos. ' +
-                'Copy the size token exactly as printed — e.g. "L", "XL", "2XT", "3XB", "XLT", "16.5 34/35", "34x32", "1X", "14W". ' +
+                'Read the clothing SIZE printed in these photos. Check EVERY photo, including close-ups: the hang tag or its sticker, ' +
+                'the sewn-in size label, the inside waistband label, the back neck label, a leather or fabric back patch, and any "W" / "L" ' +
+                '(waist / length) numbers. For jeans and pants return waist x length, e.g. "32x32" (from "W32 L32", "Waist 32 Length 32", "32/32"). ' +
+                'Copy other sizes exactly as printed — e.g. "L", "XL", "2XT", "3XB", "XLT", "16.5 34/35", "1X", "14W". ' +
                 'If no size is printed anywhere, use "". Reply with JSON only: {"size": "..."}',
             },
           ],
@@ -178,7 +181,7 @@ async function recoverMissingSize(
     const data = parseModelJson<{ size?: string }>(firstText(resp));
     const size = String(data?.size || "").trim();
     if (size && size.length <= 20 && /\d|^(X{0,4}[SL]|M|OS|O\/S)/i.test(size)) {
-      listing.size = size;
+      listing.size = normalizeWaistLength(size);
       return;
     }
     console.error(`[analyze] size recovery by ${model} found nothing`);
@@ -332,6 +335,9 @@ export async function POST(req: NextRequest) {
   }
 
   const imageBlocks = [...toImageBlocks(Array.isArray(body.images) ? body.images : []), ...urlBlocks].slice(0, MAX_IMAGES);
+  // The main write sees at most MAX_IMAGES photos, but the size tag is often a
+  // later photo (waistband label, inside tag). The size backstop reads ALL of them.
+  const allImageBlocks = [...toImageBlocks(Array.isArray(body.images) ? body.images : [], 12), ...urlBlocks].slice(0, 12);
   // Seller notes carry what photos can't show (never worn, tags in a drawer,
   // a flaw that didn't photograph). Capped so a paste can't blow up the prompt.
   const sellerNotes = typeof body.notes === "string" ? body.notes.trim().slice(0, 2000) : "";
@@ -471,8 +477,9 @@ export async function POST(req: NextRequest) {
             if (typeof v === "string") specifics[k] = cleanSpecificValue(v);
           }
         }
+        if (listing.size) listing.size = normalizeWaistLength(String(listing.size));
         const hadSize = Boolean(String(listing.size || "").trim());
-        await recoverMissingSize(client, imageBlocks, listing);
+        await recoverMissingSize(client, allImageBlocks, listing);
         // Neck-sized tag = dress shirt; never let a "Polo" label stand.
         if (fixNeckSizedShirt(listing as any)) console.error("[analyze] corrected neck-sized shirt from polo to dress shirt");
         // A recovered size never made it into the title — add it when it fits.

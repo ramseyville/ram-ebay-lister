@@ -381,3 +381,18 @@ export function strictSizeMatch(rawSize: string, allowed: string[], catKey = "")
   }
   return null;
 }
+
+// Waist/length written the way tags print it ("34 / 32", "34/32", "34X32",
+// "W34 L32") → the app's standard "34x32". Only when both numbers look like a
+// waist (26–60) and a length (24–40); neck/sleeve dress sizes ("16.5 34/35")
+// are left alone.
+export function normalizeWaistLength(raw: string): string {
+  const s = (raw || "").trim();
+  const m =
+    /^(?:W\s*)?(\d{2})\s*[\/xX×]\s*(?:L\s*)?(\d{2})$/.exec(s) ||
+    /^W\s*(\d{2})\s*L\s*(\d{2})$/i.exec(s);
+  if (!m) return s;
+  const w = Number(m[1]);
+  const l = Number(m[2]);
+  return w >= 26 && w <= 60 && l >= 24 && l <= 40 ? `${w}x${l}` : s;
+}
