@@ -144,14 +144,31 @@ async function routeProfile(
 // on compact Big & Tall tags ("2XT", "3XB") it wasn't sure how to split; the
 // tag was perfectly legible. When that happens, ask a cheap model to read
 // only the size off the tag photos. Never throws — a miss just leaves it blank.
-const SIZED_CATEGORY = /^(mens|womens)_(?!tie$)/;
+// Anything that is not clearly a non-garment gets the size backstop.
+const NO_SIZE_CATEGORY = /^(mens_tie|handbag|wallet|jewelry|scarf|belt|sunglasses|hat|health_beauty|home_decor|kitchenware|book|toy|collectible|hard_goods|other)$/;
+const SIZE_PROMPT =
+  'Read the clothing SIZE printed in the photo(s). Check every photo, including close-ups: the hang tag or its sticker, ' +
+  'the sewn-in size label (often a small black or white tag under the brand label), the inside waistband label, the back neck label, a back patch, and any "W" / "L" numbers. ' +
+  'For jeans and pants return waist x length, e.g. "34x32" — a bare "34 / 32" or "34/32" on a pants waistband label IS waist/length. ' +
+  'Copy other sizes exactly as printed — e.g. "L", "XL", "2XT", "3XB", "XLT", "16.5 34/35", "1X", "14W". ' +
+  'If no size is printed anywhere, use "". Reply with JSON only: {"size": "..."}';
+async function readSize(client: Anthropic, model: string, blocks: ImageBlock[]): Promise<string> {
+  const resp = await client.messages.create({
+    model,
+    max_tokens: 100,
+    messages: [{ role: "user", content: [...blocks, { type: "text", text: SIZE_PROMPT }] }],
+  });
+  const data = parseModelJson<{ size?: string }>(firstText(resp));
+  const size = String(data?.size || "").trim();
+  return size && size.length <= 20 && /\d|^(X{0,4}[SL]|M|OS|O\/S)/i.test(size) ? normalizeWaistLength(size) : "";
+}
 async function recoverMissingSize(
   client: Anthropic,
   imageBlocks: ImageBlock[],
   listing: ListingResult
 ): Promise<void> {
   if (String(listing.size || "").trim()) return;
-  if (!SIZED_CATEGORY.test(String(listing.category || ""))) return;
+  if (NO_SIZE_CATEGORY.test(String(listing.category || ""))) return;
   // Cheap model first; if it can't read the tag (or errors), the main model
   // gets one try. A blank size on a clearly photographed tag is worse than
   // the few cents the second read costs.
@@ -190,6 +207,19 @@ async function recoverMissingSize(
     if (fatal) throw fatal;
     console.error(`[analyze] size recovery by ${model} failed:`, (e as Error)?.message);
   }
+  }
+  // Last resort: one photo per call (a lone close-up of a tag is read far more
+  // reliably than a pile of 12), all in parallel with the cheap model.
+  try {
+    const reads = await Promise.all(
+      imageBlocks.slice(0, 12).map((b) => readSize(client, REPAIR_MODEL, [b]).catch(() => ""))
+    );
+    const found = reads.find((r) => r);
+    console.error(`[analyze] per-photo size read: ${JSON.stringify(reads)}`);
+    if (found) listing.size = found;
+  } catch (e) {
+    const fatal = anthropicAuthError(e);
+    if (fatal) throw fatal;
   }
 }
 
