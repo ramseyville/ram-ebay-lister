@@ -82,9 +82,10 @@ export default function Home() {
   const [sessionCost, setSessionCost] = useState({ inputTokens: 0, outputTokens: 0, cacheTokens: 0, listings: 0 });
   const [sizeAuditStatus, setSizeAuditStatus] = useState<"idle" | "running" | "done" | "error">("idle");
   const [sizeAuditResults, setSizeAuditResults] = useState<
-    { sku: string; title: string; listingId?: string; currentSize: string | null; suggestedValue?: string | null; status: string }[]
+    { sku: string; title: string; listingId?: string; currentSize: string | null; suggestedValue?: string | null; reason?: string; status: string }[]
   >([]);
   const [sizeAuditScanned, setSizeAuditScanned] = useState(0);
+  const [sizeAuditUnchecked, setSizeAuditUnchecked] = useState(0);
   const [sizeFixMsg, setSizeFixMsg] = useState("");
   const [sizeFixing, setSizeFixing] = useState(false);
   const [sizeAuditError, setSizeAuditError] = useState("");
@@ -697,12 +698,15 @@ export default function Home() {
       const data = (await readJson(res)) as {
         success: boolean;
         scanned?: number;
+        unchecked?: number;
         atRisk?: typeof sizeAuditResults;
         error?: string;
       };
       if (data.success) {
         setSizeAuditResults(data.atRisk || []);
         setSizeAuditScanned(data.scanned || 0);
+        setSizeAuditUnchecked(data.unchecked || 0);
+        setSizeFixMsg("");
         setSizeAuditStatus("done");
       } else {
         setSizeAuditStatus("error");
@@ -1070,6 +1074,11 @@ export default function Home() {
           )}
           {sizeAuditStatus === "done" && (
             <div style={{ marginTop: "0.5rem" }}>
+              {sizeAuditUnchecked > 0 && (
+                <p>
+                  {sizeAuditUnchecked} listing{sizeAuditUnchecked !== 1 ? "s" : ""} couldn&apos;t be read from eBay this time and {sizeAuditUnchecked !== 1 ? "weren't" : "wasn't"} checked. Run the audit again later.
+                </p>
+              )}
               {sizeAuditResults.length === 0 ? (
                 <p className="post-result ok">
                   ✅ Scanned {sizeAuditScanned} listing{sizeAuditScanned !== 1 ? "s" : ""} — no size issues found.
@@ -1096,7 +1105,7 @@ export default function Home() {
                         {r.suggestedValue ? (
                           <> — eBay's likely match: <strong>{r.suggestedValue}</strong></>
                         ) : (
-                          <> — no close match found, needs a manual look</>
+                          <> — {r.reason ?? "needs a manual look"}</>
                         )}
                         {r.listingId && (
                           <>

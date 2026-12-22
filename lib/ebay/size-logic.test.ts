@@ -12,6 +12,9 @@ import { describe, it, expect } from "vitest";
 import {
   normalizeWaistLength,
   strictSizeMatch,
+  spelledOutSize,
+  sizeOnList,
+  sizeIssueReason,
   cleanSizeBase,
   sizeParts,
   isExtendedSize,
@@ -363,5 +366,24 @@ describe("normalizeWaistLength", () => {
     expect(normalizeWaistLength("16.5 34/35")).toBe("16.5 34/35");
     expect(normalizeWaistLength("XL")).toBe("XL");
     expect(normalizeWaistLength("16 34/35")).toBe("16 34/35");
+  });
+});
+
+describe("size audit helpers", () => {
+  const men = ["S", "M", "L", "XL", "2XL", "Big 1X", "40"];
+  it("accepts spelled-out sizes eBay stores as letters", () => {
+    for (const v of ["Large", "Medium", "small", "X-Large", "XX-Large", "2X-Large", "Extra Large", "Big XL", "L"]) {
+      expect(sizeOnList(v, men)).toBe(true);
+    }
+    expect(spelledOutSize("X-Small")).toBe("XS");
+  });
+  it("still reports real problems", () => {
+    for (const v of ["Regular", "20", "46", "See photos", "3X-Large"]) expect(sizeOnList(v, men)).toBe(false);
+    expect(sizeOnList("Large", ["30", "32"])).toBe(false);
+  });
+  it("explains the problem in plain English", () => {
+    expect(sizeIssueReason("Regular", men)).toContain("isn't a size");
+    expect(sizeIssueReason("20", men)).toContain("isn't on eBay's size list");
+    expect(sizeIssueReason(null, men)).toContain("No size is set");
   });
 });

@@ -35,6 +35,8 @@ export async function POST(req: NextRequest) {
         scanned: results.length,
         atRiskCount: atRisk.length,
         atRisk,
+        // Listings eBay would not let us read this time — not checked.
+        unchecked: results.filter((r) => r.status === "error").length,
         // Full results available if useful later; keep the payload focused
         // on what needs attention for now.
       },

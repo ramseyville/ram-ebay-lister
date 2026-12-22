@@ -56,6 +56,8 @@ import {
   looksLikeSizeCode,
   sizeAspectValue,
   strictSizeMatch,
+  sizeOnList,
+  sizeIssueReason,
   isFragranceItem,
 } from "./size-logic";
 
@@ -1380,6 +1382,7 @@ export interface SizeAuditEntry {
   currentSize: string | null;
   status: "ok" | "at_risk" | "no_size_value" | "not_size_enforced" | "error";
   suggestedValue?: string | null;
+  reason?: string;
   error?: string;
 }
 
@@ -1467,6 +1470,34 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
     const categoryId = String(offer.categoryId || "");
     const listingId = offer.listing?.listingId ? String(offer.listing.listingId) : undefined;
 
+    // eBay's bulk inventory call returns some items without their title and
+    // specifics even though the record has them. Read those one at a time
+    // before judging the size.
+    if (item.title === "(no title)" || !item.size) {
+      const one = await ebayRequest(
+        accessToken,
+        "GET",
+        `${EBAY_INV_BASE}/inventory_item/${encodeURIComponent(item.sku)}`
+      );
+      if (!one.ok || !one.json?.product) {
+        return {
+          sku: item.sku,
+          title: item.title,
+          listingId,
+          categoryId,
+          currentSize: item.size,
+          status: "error",
+          error: `Could not read this item's record from eBay (${one.status}).`,
+        };
+      }
+      const oneSize = one.json.product.aspects?.Size;
+      item = {
+        ...item,
+        title: one.json.product.title || item.title,
+        size: Array.isArray(oneSize) && oneSize.length ? String(oneSize[0]) : null,
+      };
+    }
+
     let meta: AspectMeta[] = [];
     try {
       meta = await categoryAspects(categoryId);
@@ -1493,6 +1524,18 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
         status: "not_size_enforced",
       };
     }
+    // Ties, bags, beauty items: Size there is a length or volume, not a
+    // garment size. Those categories don't require Size and have no Size Type.
+    if (!sizeAspect.required && !meta.some((a) => a.name === "Size Type")) {
+      return {
+        sku: item.sku,
+        title: item.title,
+        listingId,
+        categoryId,
+        currentSize: item.size,
+        status: "not_size_enforced",
+      };
+    }
     if (!item.size) {
       // Only a problem where eBay requires a size (ties etc. don't).
       return {
@@ -1502,10 +1545,10 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
         categoryId,
         currentSize: null,
         status: sizeAspect.required ? "no_size_value" : "not_size_enforced",
+        reason: sizeIssueReason(null, sizeAspect.values),
       };
     }
-    const exact = sizeAspect.values.some((v) => v.toLowerCase() === item.size!.toLowerCase());
-    if (exact) {
+    if (sizeOnList(item.size, sizeAspect.values)) {
       return {
         sku: item.sku,
         title: item.title,
@@ -1515,7 +1558,7 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
         status: "ok",
       };
     }
-    // Not an exact match to eBay's current allowed values for this category —
+    // Not a match to eBay's current allowed values for this category —
     // this is the at-risk case. Include a fuzzy-matched suggestion (same
     // logic used at publish time) as a hint, but the current live value is
     // NOT confirmed safe regardless of whether a suggestion was found.
@@ -1528,6 +1571,7 @@ export async function auditListingSizes(accessToken: string): Promise<SizeAuditE
       currentSize: item.size,
       status: "at_risk",
       suggestedValue: suggested,
+      reason: sizeIssueReason(item.size, sizeAspect.values),
     };
   });
 

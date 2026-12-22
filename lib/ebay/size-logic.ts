@@ -396,3 +396,40 @@ export function normalizeWaistLength(raw: string): string {
   const l = Number(m[2]);
   return w >= 26 && w <= 60 && l >= 24 && l <= 40 ? `${w}x${l}` : s;
 }
+
+// ── Size audit helpers (read-only scan; not used when publishing) ───────────
+
+// "Large" → "L", "X-Large" → "XL", "XX-Large" → "2XL", "Big XL" → "BIG 1X".
+// eBay stores these spelled-out sizes as the letter code on the live listing,
+// so the audit must not report them. Null when it isn't that kind of size.
+export function spelledOutSize(raw: string): string | null {
+  const s = (raw || "").trim().toUpperCase().replace(/[\s_-]+/g, " ");
+  if (/^BIG (?:1?X|1?XL)$/.test(s)) return "BIG 1X";
+  const m = /^(?:(X{1,5}|\dX|EXTRA|EXTRA EXTRA) ?)?(SMALL|MEDIUM|LARGE)$/.exec(s);
+  if (!m) return null;
+  const letter = m[2][0];
+  if (!m[1]) return letter;
+  if (letter === "M") return null;
+  const n = m[1] === "EXTRA" ? 1 : m[1] === "EXTRA EXTRA" ? 2 : /^\d/.test(m[1]) ? Number(m[1][0]) : m[1].length;
+  return n === 1 ? `X${letter}` : `${n}X${letter}`;
+}
+
+// True when the stored size is on eBay's list, as written or spelled out.
+export function sizeOnList(raw: string, allowed: string[]): boolean {
+  const norm = (v: string) => v.trim().toUpperCase().replace(/\s+/g, " ");
+  const want = [norm(raw)];
+  const spelled = spelledOutSize(raw);
+  if (spelled) want.push(spelled);
+  return allowed.some((v) => want.includes(norm(v)));
+}
+
+// Plain-English reason shown next to an audited listing.
+export function sizeIssueReason(size: string | null, allowed: string[]): string {
+  if (!size) return "No size is set. Add the size from the tag.";
+  const s = size.trim();
+  if (/^(regular|reg|slim|classic|relaxed|tall|big|petite|plus|see (photos?|description|tag)|n\/?a|none|unknown|does not apply)$/i.test(s)) {
+    return `"${s}" isn't a size. Enter the real size from the tag.`;
+  }
+  const shown = allowed.slice(0, 12).join(", ");
+  return `"${s}" isn't on eBay's size list for this category. Check the tag, and that the item is in the right category. eBay's list: ${shown}${allowed.length > 12 ? ", …" : ""}`;
+}
